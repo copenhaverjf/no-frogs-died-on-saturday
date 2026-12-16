@@ -1,0 +1,8 @@
+[
+  { "id": "commuter", "label": "Commuter", "speedOffset": 5, "ignoresSigns": false, "reaction": 1.2, "yield": 1.0, "eyesDown": 0.05, "length": 18, "color": "#e0e0e0" },
+  { "id": "speeder", "label": "Speeder", "speedOffset": 12, "ignoresSigns": true, "reaction": 1.1, "yield": 0.3, "eyesDown": 0.05, "length": 18, "color": "#ff4d4d" },
+  { "id": "distracted", "label": "Distracted", "speedOffset": 0, "ignoresSigns": false, "reaction": 2.0, "yield": 0.6, "eyesDown": 0.35, "length": 18, "color": "#ffb347" },
+  { "id": "aggressive", "label": "Aggressive", "speedOffset": 10, "ignoresSigns": false, "reaction": 0.9, "yield": 0.25, "eyesDown": 0.05, "length": 18, "color": "#ff7ad9" },
+  { "id": "truck", "label": "Delivery truck", "speedOffset": 0, "ignoresSigns": false, "reaction": 1.4, "yield": 0.9, "eyesDown": 0.05, "length": 30, "color": "#8fb8ff" },
+  { "id": "frogmo", "label": "Frogmo (driverless)", "speedOffset": 0, "ignoresSigns": false, "reaction": 0.2, "yield": 1.0, "eyesDown": 0, "length": 18, "color": "#5ef1ff" }
+]

@@ -1,0 +1,177 @@
+[
+ {
+  "id": "commuter",
+  "label": "Commuter",
+  "speed": 12,
+  "jayPenalty": 45,
+  "margin": 0.8,
+  "impatience": 0.06,
+  "attention": 0.95,
+  "visibility": 1.0,
+  "weight": 4,
+  "color": "#7ddc4a",
+  "night": false,
+  "needsRamp": false,
+  "signalPatience": 25,
+  "age": [
+   19,
+   55
+  ],
+  "details": [
+   "never missed a day of work",
+   "was saving up for a bicycle",
+   "did the crossword in pen",
+   "had just been promoted to senior fly-catcher"
+  ]
+ },
+ {
+  "id": "kid",
+  "label": "Kid",
+  "speed": 14,
+  "jayPenalty": 20,
+  "margin": 0.3,
+  "impatience": 0.12,
+  "attention": 0.7,
+  "visibility": 0.65,
+  "weight": 2,
+  "color": "#c6f25a",
+  "night": false,
+  "needsRamp": false,
+  "signalPatience": 12,
+  "age": [
+   6,
+   11
+  ],
+  "details": [
+   "wanted to be an astronaut",
+   "collected shiny pebbles",
+   "could hop higher than anyone in class",
+   "had just learned to whistle"
+  ]
+ },
+ {
+  "id": "elderly",
+  "label": "Elder",
+  "speed": 6,
+  "jayPenalty": 140,
+  "margin": 1.6,
+  "impatience": 0.03,
+  "attention": 0.95,
+  "visibility": 1.0,
+  "weight": 2,
+  "color": "#4fae6b",
+  "night": false,
+  "needsRamp": false,
+  "signalPatience": 90,
+  "age": [
+   72,
+   94
+  ],
+  "details": [
+   "taught swimming at the pond for 40 years",
+   "grew prize-winning lily pads",
+   "never once missed bingo night",
+   "knew every frog on the block by name"
+  ]
+ },
+ {
+  "id": "phone",
+  "label": "On phone",
+  "speed": 10,
+  "jayPenalty": 55,
+  "margin": 0.4,
+  "impatience": 0.08,
+  "attention": 0.5,
+  "visibility": 1.0,
+  "weight": 2,
+  "color": "#3fd6b0",
+  "night": false,
+  "needsRamp": false,
+  "signalPatience": 20,
+  "age": [
+   16,
+   40
+  ],
+  "details": [
+   "had 2,000 followers on Croakstagram",
+   "was mid-text to their mom",
+   "ran a popular podcast about bugs",
+   "was three days from a new high score"
+  ]
+ },
+ {
+  "id": "nightout",
+  "label": "Night out",
+  "speed": 11,
+  "jayPenalty": 25,
+  "margin": 0.3,
+  "impatience": 0.1,
+  "attention": 0.65,
+  "visibility": 1.0,
+  "weight": 3,
+  "color": "#b77dff",
+  "night": true,
+  "needsRamp": false,
+  "signalPatience": 12,
+  "age": [
+   21,
+   38
+  ],
+  "details": [
+   "knew every word to every karaoke song",
+   "was celebrating a birthday",
+   "was the best dancer at Club Croak",
+   "had just been named employee of the month"
+  ]
+ },
+ {
+  "id": "wheelchair",
+  "label": "Wheelchair user",
+  "speed": 9,
+  "jayPenalty": 60,
+  "margin": 1.2,
+  "impatience": 0.04,
+  "attention": 0.95,
+  "visibility": 0.85,
+  "weight": 0.6,
+  "color": "#5fd3a0",
+  "night": false,
+  "needsRamp": true,
+  "signalPatience": 60,
+  "age": [
+   24,
+   70
+  ],
+  "details": [
+   "coached the wheelchair basketball team",
+   "ran the neighborhood book club",
+   "volunteered at the library every Tuesday",
+   "made the best fly pie on the block"
+  ]
+ },
+ {
+  "id": "stroller",
+  "label": "Parent w/ stroller",
+  "speed": 8,
+  "jayPenalty": 80,
+  "margin": 1.4,
+  "impatience": 0.04,
+  "attention": 0.9,
+  "visibility": 1.0,
+  "weight": 0.8,
+  "color": "#9be36b",
+  "night": false,
+  "needsRamp": true,
+  "signalPatience": 60,
+  "age": [
+   24,
+   41
+  ],
+  "details": [
+   "was the heart of every playgroup",
+   "sang lullabies that could calm a storm",
+   "never left home without snacks",
+   "organized the block's spring picnic"
+  ]
+ }
+]

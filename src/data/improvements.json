@@ -1,0 +1,124 @@
+[
+ {
+  "id": "speed",
+  "label": "Speed limit -5 mph",
+  "short": "SPEED LIMIT -5",
+  "cost": 1000,
+  "where": "Whole road",
+  "help": "Lowers the limit 5 mph (min 20). Most drivers slow down; speeders ignore signs."
+ },
+ {
+  "id": "yield",
+  "label": "Yield-to-frogs sign",
+  "short": "YIELD SIGN",
+  "cost": 1000,
+  "where": "Any unsignaled crossing",
+  "help": "An in-street sign. More drivers stop for frogs waiting at that crossing."
+ },
+ {
+  "id": "ntor",
+  "label": "No turn on red",
+  "short": "NO TURN ON RED",
+  "cost": 1000,
+  "where": "Signalized intersections",
+  "help": "Side-street drivers must wait for green instead of turning right on red."
+ },
+ {
+  "id": "paint",
+  "label": "Crosswalk paint",
+  "short": "CROSSWALK",
+  "cost": 2000,
+  "where": "Any crossing",
+  "help": "Frogs gather at marked crossings and drivers yield more often."
+ },
+ {
+  "id": "daylight",
+  "label": "Daylighting",
+  "short": "DAYLIGHTING",
+  "cost": 2000,
+  "where": "Any corner",
+  "help": "Removes parking at a corner so drivers can see frogs stepping out."
+ },
+ {
+  "id": "curbcut",
+  "label": "Curb cuts",
+  "short": "CURB CUTS",
+  "cost": 3000,
+  "where": "Both ends of a crossing",
+  "help": "Ramps let wheelchairs and strollers cross here instead of rolling in traffic."
+ },
+ {
+  "id": "loading",
+  "label": "Loading zone",
+  "short": "LOADING ZONE",
+  "cost": 4000,
+  "where": "One side of one block",
+  "help": "Delivery trucks pull in here instead of double-parking in a travel lane."
+ },
+ {
+  "id": "light",
+  "label": "Street light",
+  "short": "STREET LIGHT",
+  "cost": 5000,
+  "where": "Empty light poles",
+  "help": "Lights a circle of road so drivers see frogs after dark."
+ },
+ {
+  "id": "lpi",
+  "label": "Leading pedestrian interval",
+  "short": "LEAD INTERVAL",
+  "cost": 5000,
+  "where": "Signalized intersections",
+  "help": "Frogs get a 3-second head start before turning cars move."
+ },
+ {
+  "id": "hump",
+  "label": "Speed hump",
+  "short": "SPEED HUMP",
+  "cost": 6000,
+  "where": "4 spots between crossings",
+  "help": "Slows every driver near it, speeders included."
+ },
+ {
+  "id": "refuge",
+  "label": "Refuge island",
+  "short": "REFUGE ISLAND",
+  "cost": 8000,
+  "where": "Mid-block crossings",
+  "help": "Frogs cross one direction at a time. Needs the road diet.",
+  "needs": "diet"
+ },
+ {
+  "id": "bulb",
+  "label": "Curb extension",
+  "short": "CURB EXTENSION",
+  "cost": 10000,
+  "where": "Any crossing",
+  "help": "Bulb-outs shorten the crossing, clear sightlines and slow turning cars."
+ },
+ {
+  "id": "beacon",
+  "label": "Flashing beacon",
+  "short": "FLASHING BEACON",
+  "cost": 15000,
+  "where": "Painted crossings, no signal",
+  "help": "Frog-activated lights. Most drivers stop when it flashes. Needs paint.",
+  "needs": "paint"
+ },
+ {
+  "id": "signal",
+  "label": "Crossing signal",
+  "short": "CROSSING SIGNAL",
+  "cost": 30000,
+  "where": "Mid-block crossings, Center St, East Ave",
+  "help": "Cars stop on red. Impatient frogs may still cross if the wait is long."
+ },
+ {
+  "id": "diet",
+  "label": "Road diet",
+  "short": "ROAD DIET",
+  "cost": 50000,
+  "where": "Whole road",
+  "help": "4 lanes become 2 plus a center turn lane. Ends second-lane crashes, slows traffic."
+ }
+]

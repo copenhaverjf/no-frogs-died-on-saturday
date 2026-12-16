@@ -1,0 +1,243 @@
+[
+ {
+  "name": "Sunday",
+  "short": "SUN",
+  "frogs": 40,
+  "mustSave": 0.6,
+  "maxDeaths": 16,
+  "traffic": 0.8,
+  "event": "A quiet Sunday. A few speeders.",
+  "mix": {
+   "commuter": 7,
+   "speeder": 2,
+   "distracted": 0.5,
+   "aggressive": 0,
+   "truck": 0,
+   "frogmo": 0.5
+  },
+  "events": []
+ },
+ {
+  "name": "Monday",
+  "short": "MON",
+  "frogs": 60,
+  "mustSave": 0.7,
+  "maxDeaths": 18,
+  "traffic": 1.1,
+  "event": "Back to work: rush hour and delivery trucks.",
+  "mix": {
+   "commuter": 6,
+   "speeder": 2,
+   "distracted": 2,
+   "aggressive": 1,
+   "truck": 2,
+   "frogmo": 1
+  },
+  "events": []
+ },
+ {
+  "name": "Tuesday",
+  "short": "TUE",
+  "frogs": 80,
+  "mustSave": 0.8,
+  "maxDeaths": 16,
+  "traffic": 1.0,
+  "event": "Farmers market at the park, 11 am to 1 pm.",
+  "mix": {
+   "commuter": 6,
+   "speeder": 2,
+   "distracted": 2,
+   "aggressive": 1,
+   "truck": 2,
+   "frogmo": 1
+  },
+  "events": [
+   {
+    "name": "Farmers market",
+    "count": 18,
+    "types": [
+     "stroller",
+     "elderly",
+     "commuter",
+     "wheelchair"
+    ],
+    "from": [
+     "apt-nw",
+     "apt-ne"
+    ],
+    "to": [
+     "park"
+    ],
+    "start": "11:00",
+    "end": "12:30"
+   }
+  ]
+ },
+ {
+  "name": "Wednesday",
+  "short": "WED",
+  "frogs": 100,
+  "mustSave": 0.88,
+  "maxDeaths": 12,
+  "traffic": 1.1,
+  "event": "School field trip to the grocery at 2 pm.",
+  "mix": {
+   "commuter": 6,
+   "speeder": 2,
+   "distracted": 2,
+   "aggressive": 1,
+   "truck": 2,
+   "frogmo": 1
+  },
+  "events": [
+   {
+    "name": "Field trip",
+    "count": 24,
+    "types": [
+     "kid"
+    ],
+    "from": [
+     "school"
+    ],
+    "to": [
+     "grocery"
+    ],
+    "start": "14:00",
+    "end": "14:08",
+    "dwell": 40
+   }
+  ]
+ },
+ {
+  "name": "Thursday",
+  "short": "THU",
+  "frogs": 120,
+  "mustSave": 0.94,
+  "maxDeaths": 7,
+  "traffic": 1.2,
+  "event": "Frog convention arrivals by bus, late morning.",
+  "mix": {
+   "commuter": 6,
+   "speeder": 2,
+   "distracted": 3,
+   "aggressive": 1,
+   "truck": 2,
+   "frogmo": 1
+  },
+  "events": [
+   {
+    "name": "Convention",
+    "count": 30,
+    "types": [
+     "commuter",
+     "phone",
+     "elderly",
+     "wheelchair"
+    ],
+    "from": [
+     "bus"
+    ],
+    "to": [
+     "yoga",
+     "restaurant",
+     "pharmacy"
+    ],
+    "start": "10:30",
+    "end": "12:30"
+   }
+  ]
+ },
+ {
+  "name": "Friday",
+  "short": "FRI",
+  "frogs": 150,
+  "mustSave": 0.98,
+  "maxDeaths": 3,
+  "traffic": 1.2,
+  "event": "Bar crawl from the Bistro to Club Croak after 8 pm.",
+  "mix": {
+   "commuter": 5,
+   "speeder": 3,
+   "distracted": 3,
+   "aggressive": 2,
+   "truck": 1,
+   "frogmo": 1
+  },
+  "events": [
+   {
+    "name": "Bar crawl",
+    "count": 35,
+    "types": [
+     "nightout"
+    ],
+    "from": [
+     "restaurant"
+    ],
+    "to": [
+     "club"
+    ],
+    "start": "20:00",
+    "end": "21:00",
+    "dwell": 30
+   }
+  ]
+ },
+ {
+  "name": "Saturday",
+  "short": "SAT",
+  "frogs": 200,
+  "mustSave": 1.0,
+  "maxDeaths": 0,
+  "traffic": 1.2,
+  "event": "Convention gala at the Bistro and a big night at the club. Expect lots of Frogmo rides.",
+  "mix": {
+   "commuter": 4,
+   "speeder": 3,
+   "distracted": 3,
+   "aggressive": 2,
+   "truck": 1,
+   "frogmo": 3
+  },
+  "events": [
+   {
+    "name": "Gala",
+    "count": 40,
+    "types": [
+     "nightout",
+     "elderly",
+     "wheelchair",
+     "commuter"
+    ],
+    "from": [
+     "bus",
+     "apt-sw",
+     "diner"
+    ],
+    "to": [
+     "restaurant"
+    ],
+    "start": "18:30",
+    "end": "20:00",
+    "dwell": 60
+   },
+   {
+    "name": "Club night",
+    "count": 30,
+    "types": [
+     "nightout"
+    ],
+    "from": [
+     "apt-nw",
+     "apt-ne",
+     "yoga"
+    ],
+    "to": [
+     "club"
+    ],
+    "start": "20:00",
+    "end": "21:15",
+    "dwell": 40
+   }
+  ]
+ }
+]
