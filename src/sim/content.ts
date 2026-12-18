@@ -8,7 +8,6 @@ export interface FrogType {
   id: string;
   label: string;
   speed: number; // px per second
-  jayPenalty: number; // how far (px) the frog will detour to use a crossing
   margin: number; // seconds of safety the frog wants in a gap
   impatience: number; // margin lost per second of waiting
   attention: number; // chance the frog checks every lane
@@ -43,6 +42,7 @@ export interface DayEvent {
   start: string; // "HH:MM"
   end: string;
   dwell?: number; // minutes
+  hint: string; // where the event's frogs will cross, for the morning paper
 }
 
 export interface DayDef {

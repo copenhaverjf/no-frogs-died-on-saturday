@@ -5,14 +5,13 @@ import { writePaper, type Paper } from '../game/paper';
 import { DAYS, IMPROVEMENTS } from '../sim/content';
 import {
   BLOCK_SIDES,
+  CAMERAS,
   CORNERS,
   CROSSINGS,
-  DRIVEWAYS,
   HUMPS,
   LIGHT_RADIUS,
   PLACES,
   POLES,
-  SIDEWALK_GAPS,
   SIDE_STREETS,
   W,
   Y,
@@ -455,7 +454,7 @@ export class StreetScene extends Phaser.Scene {
     const lines: string[] = [];
     lines.push(`Frogs saved: ${st.saved} of ${st.frogs}      Close calls: ${st.closeCalls}`);
     lines.push(`Splats: ${st.deaths} (max ${day.maxDeaths})   ${r.goalMet ? 'GOAL MET!' : 'GOAL MISSED'}`);
-    lines.push(`Jaywalked: ${st.jaywalks} of ${st.crossings} crossings   Red-light runners: ${st.redRunners}`);
+    lines.push(`Crossings: ${st.crossings}   Red-light runners: ${st.redRunners}`);
     lines.push('');
     const causes = CAUSES.filter((c) => st.causes[c] > 0).sort((a, b) => st.causes[b] - st.causes[a]);
     if (causes.length) {
@@ -664,7 +663,7 @@ export class StreetScene extends Phaser.Scene {
       }
     }
 
-    // Sidewalks (with the missing stretch shown as dirt)
+    // Sidewalks
     g.fillStyle(COL.sidewalk, 1);
     g.fillRect(0, Y.nSidewalk, W, 12);
     g.fillRect(0, Y.sSidewalk, W, 12);
@@ -672,13 +671,6 @@ export class StreetScene extends Phaser.Scene {
     for (let x = 0; x < W; x += 8) {
       g.fillRect(x, Y.nSidewalk, 1, 12);
       g.fillRect(x, Y.sSidewalk, 1, 12);
-    }
-    for (const gap of SIDEWALK_GAPS) {
-      if (st.sidewalks.includes(gap.id)) continue;
-      g.fillStyle(0x6b5a3e, 1);
-      g.fillRect(gap.x0, Y.sSidewalk, gap.x1 - gap.x0, 12);
-      g.fillStyle(0x4f7a3a, 1);
-      for (let x = gap.x0 + 3; x < gap.x1; x += 7) g.fillRect(x, Y.sSidewalk + 2 + (x % 3) * 3, 2, 2);
     }
 
     // Road and side streets
@@ -704,16 +696,11 @@ export class StreetScene extends Phaser.Scene {
       g.fillRect(s.x0, Y.nPark, s.x1 - s.x0, 12);
       g.fillRect(s.x0, Y.sPark, s.x1 - s.x0, 12);
     }
-    // Curbs, with driveways
+    // Curbs
     g.fillStyle(COL.curb, 1);
     for (const [a, b] of [[0, 44], [76, 224], [256, 404], [436, 480]]) {
       g.fillRect(a, Y.nCurb - 1, b - a, 1);
       g.fillRect(a, Y.sCurb, b - a, 1);
-    }
-    g.fillStyle(0x8c8c96, 1);
-    for (const d of DRIVEWAYS) {
-      g.fillRect(d - 4, Y.nCurb - 2, 8, 2);
-      g.fillRect(d - 4, Y.sCurb, 8, 2);
     }
 
     // Lane markings
@@ -797,14 +784,6 @@ export class StreetScene extends Phaser.Scene {
         g.fillRect(cr.x - 3, ny, 6, 2);
         g.fillRect(cr.x - 3, sy, 6, 2);
       }
-      if (st.roadDiet && st.refuges.includes(cr.id)) {
-        g.fillStyle(0xb9b9c4, 1);
-        g.fillRect(cr.x - 14, 113, 9, 18);
-        g.fillRect(cr.x + 5, 113, 9, 18);
-        g.fillStyle(0x4f7a3a, 1);
-        g.fillRect(cr.x - 12, 116, 5, 12);
-        g.fillRect(cr.x + 7, 116, 5, 12);
-      }
       if (st.yieldSigns.includes(cr.id)) {
         g.fillStyle(0xffffff, 1);
         g.fillRect(cr.x + 6, Y.center - 4, 5, 6);
@@ -815,6 +794,19 @@ export class StreetScene extends Phaser.Scene {
         g.fillStyle(0x30323a, 1);
         g.fillRect(cr.x + 7, Y.nCurb - 8, 1, 7);
         g.fillRect(cr.x - 8, Y.sCurb + 1, 1, 7);
+      }
+    }
+
+    // Speed cameras: a box on a pole on each side, facing both directions
+    for (const k of CAMERAS) {
+      if (!st.cameras.includes(k.id)) continue;
+      for (const [x, y] of [[k.x - 10, Y.nCurb - 9], [k.x + 10, Y.sCurb + 2]]) {
+        g.fillStyle(0x30323a, 1);
+        g.fillRect(x, y, 1, 7);
+        g.fillStyle(0xd8d8e0, 1);
+        g.fillRect(x - 2, y - 2, 5, 3);
+        g.fillStyle(0xe03131, 1);
+        g.fillRect(x, y - 1, 1, 1);
       }
     }
 
@@ -1069,19 +1061,17 @@ export class StreetScene extends Phaser.Scene {
       g.fillStyle(color(main), 1);
       g.fillRect(s.stopE - 1, Y.sCurb + 2, 2, 2);
       g.fillRect(s.stopW - 1, Y.nCurb - 4, 2, 2);
-      if (s.kind === 'int') {
-        const side = live ? w.sideLight(s) : 'R';
-        const st = SIDE_STREETS.find((k) => k.id === s.id)!;
-        g.fillStyle(0x111111, 1);
-        g.fillRect(st.x0 - 5, 60, 4, 4);
-        g.fillRect(st.x1 + 1, 180, 4, 4);
-        g.fillStyle(color(side), 1);
-        g.fillRect(st.x0 - 4, 61, 2, 2);
-        g.fillRect(st.x1 + 2, 181, 2, 2);
-      }
+      const side = live ? w.sideLight(s) : 'R';
+      const st = SIDE_STREETS.find((k) => k.id === s.id)!;
+      g.fillStyle(0x111111, 1);
+      g.fillRect(st.x0 - 5, 60, 4, 4);
+      g.fillRect(st.x1 + 1, 180, 4, 4);
+      g.fillStyle(color(side), 1);
+      g.fillRect(st.x0 - 4, 61, 2, 2);
+      g.fillRect(st.x1 + 2, 181, 2, 2);
       // Walk signals at the crossings this signal controls
       const walk = live ? w.pedWalk(s) : 'dont';
-      const xs = s.kind === 'int' ? [s.x - (SIDE_STREETS.find((k) => k.id === s.id)!.x1 - s.x) - 6, s.x + (SIDE_STREETS.find((k) => k.id === s.id)!.x1 - s.x) + 6] : [s.x];
+      const xs = [st.x0 - 6, st.x1 + 6];
       const on = walk === 'walk' || (walk === 'flash' && Math.floor(now * 4) % 2 === 0) || walk === 'dont';
       if (on) {
         g.fillStyle(walk === 'walk' ? 0xffffff : 0xff8c1a, 1);
@@ -1096,7 +1086,7 @@ export class StreetScene extends Phaser.Scene {
   private drawFrog(g: Phaser.GameObjects.Graphics, f: Frog, now: number) {
     const moving = f.state === 'walk' || f.state === 'cross';
     const bob = moving && Math.floor(now * 5 + f.id) % 2 === 0 ? -1 : 0;
-    const s = f.type.id === 'kid' ? 4 : 5;
+    const s = f.type.id === 'kid' || f.type.id === 'class' ? 4 : 5;
     const x = Math.round(f.x - s / 2);
     const y = Math.round(f.y - s / 2 + bob);
     g.fillStyle(hex(f.type.color), 1);
@@ -1230,9 +1220,9 @@ export class StreetScene extends Phaser.Scene {
       g.strokeRect(4, 16, 236, 34);
       const where = f.leg === 'out' ? f.dest.name : f.origin.name;
       let status = '';
-      if (f.state === 'walk') status = f.noRamp && f.y > Y.roadTop - 3 && f.y < Y.roadBottom + 3 ? 'Rolling in the road: no ramp!' : `Walking to ${where}`;
+      if (f.state === 'walk') status = f.noRamp && f.y > Y.nCurb && f.y < Y.sCurb ? 'No ramp: hauling up the curb!' : `Walking to ${where}`;
       else if (f.state === 'wait') status = f.crossing?.signal ? `Waiting for the walk signal (${f.waitTime.toFixed(0)}s)` : `Waiting to cross (${f.waitTime.toFixed(0)}s)`;
-      else if (f.state === 'cross') status = f.crossing!.kind === 'jay' ? 'Jaywalking!' : 'Crossing';
+      else if (f.state === 'cross') status = f.noRamp ? 'Crossing slowly: no curb cuts' : 'Crossing';
       else if (f.state === 'inside') status = `At the ${f.dest.name}`;
       else if (f.state === 'home') status = 'Home safe';
       else if (f.state === 'dead') status = `SPLAT: ${CAUSE_TEXT[f.cause!].short}`;

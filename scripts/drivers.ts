@@ -4,7 +4,7 @@ import { CORNERS, POLES } from '../src/sim/geometry';
 import { initialStreet, type StreetState } from '../src/sim/street';
 import { World, CAUSES } from '../src/sim/world';
 const RUNS = Number(process.env.RUNS ?? 6);
-const cheap = (s: StreetState) => { s.speedLimit = 25; s.paint['mid-1'] = 1; s.paint['mid-2'] = 1; s.daylight = CORNERS.map((c) => c.id); s.lights = POLES.map((p) => p.id); };
+const cheap = (s: StreetState) => { s.speedLimit = 25; s.daylight = CORNERS.map((c) => c.id); s.lights = POLES.map((p) => p.id); };
 for (let d = 0; d < DAYS.length; d++) {
   const day = DAYS[d];
   const counts: Record<string, number> = {}; let turners = 0, exits = 0, total = 0;

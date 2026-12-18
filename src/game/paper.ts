@@ -30,6 +30,7 @@ const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
 const WHO: Record<string, string> = {
   commuter: 'a commuter',
   kid: 'a kid',
+  class: 'a kid on a field trip',
   elderly: 'a retiree',
   phone: 'a frog glued to their phone',
   nightout: 'a night owl',
@@ -60,7 +61,7 @@ export function writePaper(c: Campaign): Paper {
   const goal = `Today's goal: no more than ${plural(day.maxDeaths, 'splat')} among ${day.frogs} frogs.`;
   const eventsTxt =
     `${day.event}\n\n` +
-    (ev ? `Expect about ${ev.count} extra frogs for the ${ev.name.toLowerCase()}, ${ev.start} to ${ev.end}.\n\n` : '') +
+    (ev ? `Expect about ${ev.count} extra frogs for the ${ev.name.toLowerCase()}, ${ev.start} to ${ev.end}. ${ev.hint}\n\n` : '') +
     `Forecast: ${day.frogs} frogs out today${last ? `, up from ${last.stats.frogs} yesterday` : ''}. Sunset around 7:30 pm.`;
 
   if (!last) {
@@ -70,7 +71,7 @@ export function writePaper(c: Campaign): Paper {
       headline: 'CITY HIRES NEW CITY MANAGER',
       subhead: 'Mayor gives newcomer one week to fix Main St: "I want to read that no frogs died on Saturday."',
       traffic:
-        'Main St is four lanes wide with a 40 mph limit. Only 2 of 8 street lights work. Every intersection has crosswalks, but nothing marks a crossing mid-block.\n\n' +
+        'Main St is four lanes wide with a 40 mph limit. Only 2 of 8 street lights work. Frogs can only cross at the intersections, and every one has crosswalks.\n\n' +
         'Parked cars line the curb right up to every corner, and there are no curb cuts anywhere.',
       cityHall:
         'West Ave has a traffic light. Center St has stop signs and East Ave has none.\n\n' +
@@ -104,10 +105,9 @@ export function writePaper(c: Campaign): Paper {
   const tr: string[] = [];
   if (top) tr.push(`Leading cause of splats: ${CAUSE_TEXT[top].short.toLowerCase()} (${st.causes[top]}).`);
   if (spots.length) tr.push(`Worst spot: ${spots[0][0]} (${spots[0][1]}).`);
-  if (st.jaywalks > 0) tr.push(`${st.jaywalks} of ${st.crossings} crossings were mid-block.`);
   if (st.doubleParked > 0) tr.push(`Delivery trucks double-parked ${plural(st.doubleParked, 'time')}, blocking a lane.`);
   if (st.redRunners > 0) tr.push(`${plural(st.redRunners, 'driver')} ran a red light.`);
-  if (st.rolledInRoad > 0) tr.push(`No curb cuts: wheelchairs and strollers rolled in traffic ${plural(st.rolledInRoad, 'time')}.`);
+  if (st.rolledInRoad > 0) tr.push(`No curb cuts: wheelchairs and strollers bumped off the curb into traffic ${plural(st.rolledInRoad, 'time')}.`);
   if (c.street.speedLimit >= 35) tr.push(`Radar clocked speeders at ${c.street.speedLimit + 12} mph.`);
   const traffic = tr.slice(0, 4).join('\n\n');
 
@@ -116,6 +116,7 @@ export function writePaper(c: Campaign): Paper {
   const b = new Set(last.bought);
   if (b.has('diet')) ch.push('Commuters fume over the road diet. Shop owners say business is up.');
   if (b.has('hump')) ch.push('A sports-car owner calls the new speed humps "an outrage."');
+  if (b.has('camera')) ch.push('Speeding tickets pour in. A councilmember calls the cameras "a cash grab"; parents call them overdue.');
   if (b.has('speed')) ch.push(`Some drivers grumble about the new ${c.street.speedLimit} mph limit.`);
   if (b.has('signal')) ch.push('Council member: "Finally, a light where frogs actually cross."');
   if (b.has('daylight')) ch.push('Drivers miss corner parking. A crossing guard says she can finally see.');

@@ -9,27 +9,23 @@
 import {
   BLOCK_SIDES,
   BULB_WAIT_Y,
+  CAMERAS,
   CROSSINGS,
   CURB_WAIT_Y,
   DOOR_Y,
-  DRIVEWAYS,
   HUMPS,
   LANES,
   LIGHT_RADIUS,
+  OFF_CURB_Y,
   PLACES,
   POLES,
-  ROAD_EDGE_Y,
-  SIDEWALK_GAPS,
   SIDEWALK_WALK_Y,
   SIDE_STREETS,
-  SIGNAL_SLOTS,
   W,
   Y,
-  inIntersection,
   mphToPx,
   sideStreet,
   streetCenter,
-  type CrossingKind,
   type Lane,
   type Place
 } from './geometry';
@@ -51,16 +47,24 @@ const DAY_SIGHT = 360;
 const NIGHT_LIT_SIGHT = 300;
 const HEADLIGHT_SIGHT = 85;
 const MAX_WAIT = 20;
+const MAX_GREEN = 26; // Main St green when nobody is waiting to cross
+const MIN_GREEN = 12; // Main St green once a frog pushes the walk button
 const OFFSCREEN = 160; // cars exist this far past the screen edge so frogs can see them coming
 const SIDE_SPEED = mphToPx(20);
 const TURN_SPEED = mphToPx(12);
 const HUMP_SPEED = mphToPx(15);
+const NO_RAMP_SPEED = 0.55; // bumping a wheelchair or stroller off a curb and back up again is slow
+const LEFT_TURN_SHARE = 0.1; // share of Main St cars that turn left at a side street
+const RIGHT_TURN_SHARE = 0.14;
+const CAMERA_OVER = 3; // mph over the limit that drivers allow themselves near a speed camera
+/** Where a left-turning car moves to in the center turn lane after a road diet. */
+const TURN_LANE_Y = { E: 127, W: 117 };
 
 export type DeathCause =
-  | 'speed' | 'dark' | 'parked' | 'hidden' | 'phone' | 'unseen' | 'turn' | 'red' | 'nosidewalk' | 'noramp';
+  | 'speed' | 'dark' | 'parked' | 'hidden' | 'phone' | 'unseen' | 'turn' | 'red' | 'noramp';
 
 export const CAUSE_TEXT: Record<DeathCause, { short: string; fix: string; item: string }> = {
-  speed: { short: 'Car too fast to stop', fix: 'Lower speeds and humps shorten stopping distance.', item: 'hump' },
+  speed: { short: 'Car too fast to stop', fix: 'Lower limits, humps and speed cameras shorten stopping distance.', item: 'hump' },
   dark: { short: 'Not seen in the dark', fix: 'Street lights let drivers see frogs at night.', item: 'light' },
   parked: { short: 'Stepped out from behind parked cars', fix: 'Daylighting and curb extensions clear sightlines.', item: 'daylight' },
   hidden: { short: 'Hidden behind another vehicle', fix: 'A road diet ends the second-lane danger.', item: 'diet' },
@@ -68,8 +72,7 @@ export const CAUSE_TEXT: Record<DeathCause, { short: string; fix: string; item: 
   unseen: { short: 'Driver did not expect a frog', fix: 'Marked crossings, signs and beacons tell drivers to look.', item: 'paint' },
   turn: { short: 'Turning driver looked the other way', fix: 'Lead intervals, no turn on red and curb extensions help.', item: 'lpi' },
   red: { short: 'Driver ran a red light', fix: 'Lower speeds make red-light running less deadly.', item: 'speed' },
-  nosidewalk: { short: 'Walking in the road: no sidewalk', fix: 'Build the missing sidewalk.', item: 'sidewalk' },
-  noramp: { short: 'Rolling in traffic: no curb cuts', fix: 'Curb cuts let wheelchairs and strollers use crosswalks.', item: 'curbcut' }
+  noramp: { short: 'Stuck in traffic: no curb cuts', fix: 'Curb cuts let wheelchairs and strollers cross at full speed.', item: 'curbcut' }
 };
 
 export const CAUSES = Object.keys(CAUSE_TEXT) as DeathCause[];
@@ -77,14 +80,12 @@ export const CAUSES = Object.keys(CAUSE_TEXT) as DeathCause[];
 export interface Crossing {
   id: string;
   x: number;
-  kind: CrossingKind;
   paint: number;
-  street?: string;
+  street: string;
   ramps: boolean;
   bulb: boolean;
   yieldSign: boolean;
   beacon: boolean;
-  refuge: boolean;
   signal: string | null;
   label: string;
 }
@@ -114,9 +115,9 @@ export interface Frog {
   crossFromSide: 'N' | 'S';
   crossStartY: number;
   crossEndY: number;
-  stage2EndY: number | null; // refuge island: second half of the crossing
   farPath: Pt[]; // what to walk after reaching the far side
   noRamp: boolean; // this trip has no usable curb cuts
+  crossSpeed: number; // px/s while in the street
   departAt: number;
   dwell: number;
   dwellUntil: number;
@@ -155,7 +156,10 @@ export interface Car {
   blockedByFrog: number;
   atRed: boolean;
   ranRedUntil: number;
-  turnStreet: string | null; // will turn right into this side street
+  crashUntil: number; // stopped after hitting a frog
+  turnStreet: string | null; // will turn into this side street
+  turnDir: 'L' | 'R';
+  inTurnLane: boolean; // waiting in the center turn lane (road diet only)
   redDecided: Map<string, boolean>; // signal id -> will run this red
   gone: boolean;
 }
@@ -166,8 +170,10 @@ export interface Turner {
   street: string;
   from: 'N' | 'S' | 'main';
   turn: 'L' | 'R';
+  key: string; // turners with the same key share a path and queue behind each other
   pts: Pt[];
   cum: number[];
+  samples: Pt[]; // the path every 2 px, for quick look-ahead
   len: number;
   s: number;
   x: number;
@@ -185,6 +191,7 @@ export interface Turner {
   eyesTimer: number;
   notice: number;
   closeCalls: Set<number>;
+  crashUntil: number;
   gone: boolean;
 }
 
@@ -197,17 +204,16 @@ export interface Rect {
   carId?: number;
 }
 
-export type SignalPhase = 'MG' | 'MY' | 'AR1' | 'LEAD' | 'SG' | 'SY' | 'AR2' | 'G' | 'Y' | 'W' | 'F';
+export type SignalPhase = 'MG' | 'MY' | 'AR1' | 'LEAD' | 'SG' | 'SY' | 'AR2';
 
 export interface Signal {
   id: string;
-  kind: 'int' | 'ped';
   x: number;
   stopE: number; // stop line for eastbound cars
   stopW: number; // stop line for westbound cars
   phase: SignalPhase;
   t: number;
-  called: boolean;
+  called: boolean; // a frog pushed the walk button: Main St green ends early
   lpi: boolean;
 }
 
@@ -231,7 +237,6 @@ export interface DayStats {
   deaths: number;
   closeCalls: number;
   crossings: number;
-  jaywalks: number;
   redRunners: number;
   doubleParked: number;
   turns: number;
@@ -270,6 +275,7 @@ export class World {
   private nextCarId = 1;
   private litPoles: Pt[];
   private humps: number[];
+  private cameras: { x0: number; x1: number }[];
   private speedOffset: number;
 
   constructor(dayIndex: number, street: StreetState, seed: number) {
@@ -282,7 +288,6 @@ export class World {
     this.crossings = CROSSINGS.map((c) => ({
       id: c.id,
       x: c.x,
-      kind: c.kind,
       street: c.street,
       label: c.label,
       paint: paintLevel(street, c.id),
@@ -290,19 +295,14 @@ export class World {
       bulb: street.bulbs.includes(c.id),
       yieldSign: street.yieldSigns.includes(c.id),
       beacon: street.beacons.includes(c.id),
-      refuge: street.roadDiet && street.refuges.includes(c.id),
       signal: signalFor(street, c.id)
     }));
     this.litPoles = POLES.filter((p) => street.lights.includes(p.id)).map((p) => ({ x: p.x, y: p.y }));
     this.humps = HUMPS.filter((h) => street.humps.includes(h.id)).map((h) => h.x);
+    this.cameras = CAMERAS.filter((k) => street.cameras.includes(k.id));
     for (const id of street.signals) {
-      if (id === 'west' || SIGNAL_SLOTS.find((k) => k.id === id)?.kind === 'int') {
-        const s = sideStreet(id);
-        this.signals.push({ id, kind: 'int', x: (s.x0 + s.x1) / 2, stopE: s.x0 - 12, stopW: s.x1 + 12, phase: 'MG', t: this.rngInit(20), called: false, lpi: street.lpi.includes(id) });
-      } else {
-        const slot = SIGNAL_SLOTS.find((k) => k.id === id)!;
-        this.signals.push({ id, kind: 'ped', x: slot.x, stopE: slot.x - 10, stopW: slot.x + 10, phase: 'G', t: 0, called: false, lpi: false });
-      }
+      const s = sideStreet(id);
+      this.signals.push({ id, x: (s.x0 + s.x1) / 2, stopE: s.x0 - 12, stopW: s.x1 + 12, phase: 'MG', t: this.rngInit(20), called: false, lpi: street.lpi.includes(id) });
     }
     this.stats = {
       frogs: this.day.frogs,
@@ -310,7 +310,6 @@ export class World {
       deaths: 0,
       closeCalls: 0,
       crossings: 0,
-      jaywalks: 0,
       redRunners: 0,
       doubleParked: 0,
       turns: 0,
@@ -367,9 +366,9 @@ export class World {
       crossFromSide: origin.side,
       crossStartY: 0,
       crossEndY: 0,
-      stage2EndY: null,
       farPath: [],
       noRamp: false,
+      crossSpeed: type.speed,
       departAt,
       dwell: dwellMin / MIN_PER_SEC,
       dwellUntil: Infinity,
@@ -429,69 +428,24 @@ export class World {
     return this.rng.range(s[0], s[1]);
   }
 
-  private nearestDriveway(x: number) {
-    let best = DRIVEWAYS[0];
-    for (const d of DRIVEWAYS) if (Math.abs(d - x) < Math.abs(best - x)) best = d;
-    return best;
+  /** Waypoints for walking along one side of the street. */
+  private sidewalkRoute(side: 'N' | 'S', x1: number): Pt[] {
+    return [{ x: x1, y: SIDEWALK_WALK_Y[side] }];
   }
 
-  /** Is this stretch of sidewalk missing (frog walks at the road edge)? */
-  private gapAt(side: 'N' | 'S', x: number) {
-    return SIDEWALK_GAPS.find((g) => g.side === side && !this.street.sidewalks.includes(g.id) && x > g.x0 && x < g.x1) ?? null;
-  }
-
-  /** Waypoints for walking along one side of the street, stepping into the road where the sidewalk is missing. */
-  private sidewalkRoute(side: 'N' | 'S', x0: number, x1: number): Pt[] {
-    const pts: Pt[] = [];
-    const walkY = SIDEWALK_WALK_Y[side];
-    const edgeY = ROAD_EDGE_Y[side];
-    const gaps = SIDEWALK_GAPS.filter((g) => g.side === side && !this.street.sidewalks.includes(g.id));
-    const dir = Math.sign(x1 - x0) || 1;
-    const marks = gaps
-      .flatMap((g) => [g.x0, g.x1])
-      .filter((m) => (m - x0) * dir > 0 && (x1 - m) * dir > 0)
-      .sort((a, b) => (a - b) * dir);
-    let inGap = !!this.gapAt(side, x0 + dir * 0.5);
-    for (const m of marks) {
-      pts.push({ x: m, y: inGap ? edgeY : walkY });
-      inGap = !inGap;
-      pts.push({ x: m, y: inGap ? edgeY : walkY });
-    }
-    pts.push({ x: x1, y: inGap ? edgeY : walkY });
-    return pts;
-  }
-
-  private walkYAt(side: 'N' | 'S', x: number) {
-    return this.gapAt(side, x) ? ROAD_EDGE_Y[side] : SIDEWALK_WALK_Y[side];
-  }
-
-  /** Choose where to cross: a good crossing if it's not too far out of the way, else straight across. */
+  /** Choose which intersection crosswalk to use. Frogs only cross Main St at intersections. */
   private chooseCrossing(f: Frog, fromX: number, toX: number): Crossing {
-    let best: Crossing | null = null;
+    let best = this.crossings[0];
     let bestCost = Infinity;
-    const needsRamp = f.type.needsRamp;
     for (const c of this.crossings) {
       const walk = Math.abs(fromX - c.x) + Math.abs(c.x - toX);
-      let bonus = 0;
-      if (c.signal) bonus = 50;
-      else if (c.paint >= 1) bonus = 45 + (c.beacon ? 10 : 0);
-      else if (c.paint > 0) bonus = 15;
-      else if (c.kind === 'leg') bonus = 6;
-      else bonus = -f.type.jayPenalty; // an unmarked mid-block spot is just jaywalking
-      if (needsRamp) bonus += c.ramps ? 40 : -(Math.abs(this.nearestDriveway(c.x) - c.x) * 4 + 30);
+      let bonus = c.signal ? 50 : c.paint >= 1 ? 45 + (c.beacon ? 10 : 0) : c.paint > 0 ? 15 : 6;
+      if (f.type.needsRamp && c.ramps) bonus += 60;
       const cost = walk - bonus + this.rng.range(-8, 8);
       if (cost < bestCost) {
         bestCost = cost;
         best = c;
       }
-    }
-    let jx = (fromX + toX) / 2 + this.rng.range(-10, 10);
-    if (needsRamp) jx = this.nearestDriveway(jx);
-    jx = Math.max(6, Math.min(W - 6, jx));
-    if (inIntersection(jx, 4)) jx += 40 * (jx < W / 2 ? 1 : -1);
-    const jayCost = Math.abs(fromX - toX) + f.type.jayPenalty * (needsRamp ? 1.5 : 1) + this.rng.range(-8, 8);
-    if (jayCost < bestCost || !best) {
-      return { id: 'jay', x: jx, kind: 'jay', paint: 0, ramps: false, bulb: false, yieldSign: false, beacon: false, refuge: false, signal: null, label: 'mid-block' };
     }
     return best;
   }
@@ -501,34 +455,23 @@ export class World {
     f.crossing = c;
     f.crossFromSide = from.side;
     const toSide = to.side;
-    if (c.kind === 'jay' || (c.kind === 'mid' && c.paint < 1 && !c.signal)) this.stats.jaywalks++;
     f.noRamp = f.type.needsRamp && !c.ramps;
+    f.crossSpeed = f.type.speed * (f.noRamp ? NO_RAMP_SPEED : 1);
     f.x = from.x;
     f.y = DOOR_Y[from.side];
-    const path: Pt[] = [{ x: from.x, y: this.walkYAt(from.side, from.x) }];
+    const path: Pt[] = [{ x: from.x, y: SIDEWALK_WALK_Y[from.side] }, ...this.sidewalkRoute(from.side, c.x)];
+    const wy = c.bulb ? BULB_WAIT_Y : CURB_WAIT_Y;
+    path.push({ x: c.x, y: wy[from.side] });
+    f.crossStartY = wy[from.side];
+    f.crossEndY = wy[toSide];
+    f.farPath = [];
     if (f.noRamp) {
-      // No curb cut: down the nearest driveway, then roll along the edge of the travel lane.
-      const d = this.nearestDriveway(c.x);
-      path.push(...this.sidewalkRoute(from.side, from.x, d));
-      path.push({ x: d, y: ROAD_EDGE_Y[from.side] }, { x: c.x, y: ROAD_EDGE_Y[from.side] });
-      f.crossStartY = ROAD_EDGE_Y[from.side];
-      f.crossEndY = ROAD_EDGE_Y[toSide];
-      const d2 = this.nearestDriveway(c.x);
-      f.farPath = [{ x: d2, y: ROAD_EDGE_Y[toSide] }, { x: d2, y: this.walkYAt(toSide, d2) }, ...this.sidewalkRoute(toSide, d2, to.x)];
+      // No curb cut: bump down into the street, cross slowly, and struggle back up the far curb.
       this.stats.rolledInRoad++;
-    } else {
-      path.push(...this.sidewalkRoute(from.side, from.x, c.x));
-      const wy = c.bulb ? BULB_WAIT_Y : CURB_WAIT_Y;
-      path.push({ x: c.x, y: wy[from.side] });
-      f.crossStartY = wy[from.side];
-      f.crossEndY = wy[toSide];
-      f.farPath = [{ x: c.x, y: this.walkYAt(toSide, c.x) }, ...this.sidewalkRoute(toSide, c.x, to.x)];
+      f.crossEndY = OFF_CURB_Y[toSide];
+      f.farPath.push({ x: c.x, y: wy[toSide] });
     }
-    f.stage2EndY = null;
-    if (c.refuge) {
-      f.stage2EndY = f.crossEndY;
-      f.crossEndY = Y.center;
-    }
+    f.farPath.push({ x: c.x, y: SIDEWALK_WALK_Y[toSide] }, ...this.sidewalkRoute(toSide, to.x));
     f.farPath.push({ x: to.x, y: DOOR_Y[toSide] });
     f.path = path;
     f.afterPath = 'wait';
@@ -551,7 +494,7 @@ export class World {
       if (sig && patient && ['AR1', 'LEAD', 'SG', 'SY'].includes(sig.phase)) return hold(); // side street has green
       if (patient) {
         for (const c of this.cars) {
-          if (c.gone || c.turnStreet !== s.id || (c.lane.cy < Y.center) !== (side === 'N')) continue;
+          if (c.gone || c.turnStreet !== s.id || exitSide(c) !== side) continue;
           const d = (streetCenter(s.id) - c.x) * c.lane.dir;
           if (d > -20 && d < 70) return hold(); // a car signaling to turn in here
         }
@@ -561,21 +504,6 @@ export class World {
         if ((t.y < Y.center) !== (side === 'N')) continue;
         if (Math.hypot(t.x - f.x, t.y - f.y) < (patient ? 40 : 18)) return hold();
       }
-    }
-    return false;
-  }
-
-  /** Before stepping off the curb into a travel lane (no sidewalk, no ramp), look back for cars. */
-  private roadStepBlocked(f: Frog, p: Pt): boolean {
-    const inRoad = (y: number) => y > Y.roadTop - 1 && y < Y.roadBottom + 1;
-    if (inRoad(f.y) || !inRoad(p.y)) return false;
-    if (!this.rng.chance(f.type.attention)) return false;
-    const lane = this.lanes.find((l) => p.y >= l.y0 - 2 && p.y <= l.y1 + 2);
-    if (!lane) return false;
-    for (const c of this.cars) {
-      if (c.gone || c.lane !== lane || c.offLane) continue;
-      const along = (f.x - c.x) * lane.dir;
-      if (along > -4 && along < 30 + c.speed * 2.5) return true;
     }
     return false;
   }
@@ -597,7 +525,8 @@ export class World {
     f.lit = this.isLit(f.x, f.y);
 
     if (f.state === 'walk') {
-      let move = f.type.speed * dt;
+      const offCurb = f.y > Y.nCurb && f.y < Y.sCurb;
+      let move = f.type.speed * (f.noRamp && offCurb ? 0.25 : 1) * dt; // hauling back up a curb with no ramp
       while (move > 0 && f.path.length) {
         const p = f.path[0];
         const dx = p.x - f.x;
@@ -607,7 +536,6 @@ export class World {
         const nx = d > 0 ? f.x + (dx / d) * step : f.x;
         if (Math.abs(dy) < 0.01 && this.mouthBlocked(f, nx)) break;
         if (f.mouthWait > 0 && !SIDE_STREETS.some((q) => nx > q.x0 - 1 && nx < q.x1 + 1)) f.mouthWait = 0;
-        if (Math.abs(dy) > 0.01 && this.roadStepBlocked(f, p)) break;
         if (d <= move) {
           f.x = p.x;
           f.y = p.y;
@@ -652,18 +580,9 @@ export class World {
     if (f.state === 'cross') {
       const targetY = f.crossEndY;
       const dir = Math.sign(targetY - f.y);
-      f.y += dir * f.type.speed * dt;
+      f.y += dir * f.crossSpeed * dt;
       if ((dir > 0 && f.y >= targetY) || (dir < 0 && f.y <= targetY) || dir === 0) {
         f.y = targetY;
-        if (f.stage2EndY !== null) {
-          // Reached the refuge island: wait again for the second half.
-          f.crossStartY = f.y;
-          f.crossEndY = f.stage2EndY;
-          f.stage2EndY = null;
-          f.state = 'wait';
-          f.waitTime = 0;
-          return;
-        }
         f.path = f.farPath;
         f.afterPath = f.leg === 'out' ? 'inside' : 'home';
         f.state = 'walk';
@@ -682,7 +601,7 @@ export class World {
         f.startedInLead = sig.phase === 'LEAD';
         return this.gapAccepted(f, true);
       }
-      if (sig.kind === 'ped') sig.called = true;
+      sig.called = true;
       if (f.waitTime < f.type.signalPatience) return false;
       f.startedOnWalk = false;
       return this.gapAccepted(f, false);
@@ -699,15 +618,16 @@ export class World {
   }
 
   private gapAccepted(f: Frog, onWalk: boolean): boolean {
-    const margin = onWalk ? -0.5 : f.waitTime > MAX_WAIT ? -99 : Math.max(-1.2, f.type.margin - f.type.impatience * f.waitTime);
+    const desperate = !onWalk && !f.crossing!.signal && f.waitTime > MAX_WAIT;
+    // Against a green light a frog wants a clearly safe gap; elsewhere impatience shrinks the margin.
+    const margin = onWalk ? -0.5 : f.crossing!.signal ? f.type.margin + 0.5 : desperate ? -99 : Math.max(-1.2, f.type.margin - f.type.impatience * f.waitTime);
     const x = f.crossing!.x;
     const careful = this.rng.chance(f.type.attention);
     const night = this.darkness;
     const down = f.crossEndY > f.y;
     const lanes = this.lanesBetween(f.y, f.crossEndY);
-    // Turning cars at the corner
-    const desperate = !onWalk && f.waitTime > MAX_WAIT;
-    if (f.crossing!.street && !desperate && this.rng.chance(f.type.attention)) {
+    // Turning cars at the corner. At an unsignaled crossing a frog that has waited too long just goes.
+    if (!desperate && this.rng.chance(f.type.attention)) {
       for (const t of this.turners) {
         if (!t.gone && t.street === f.crossing!.street && (t.go || t.exit) && t.speed > 2 && Math.hypot(t.x - f.x, t.y - f.y) < 40) return false;
       }
@@ -722,10 +642,7 @@ export class World {
         const along = (x - c.x) * lane.dir;
         const rearAlong = (x - (c.x - lane.dir * c.len)) * lane.dir;
         if (rearAlong < -4) continue;
-        if (along < 4 && rearAlong > -4) {
-          if (c.speed < 0.5 && (desperate || c.stoppedFor > 0.5 || c.atRed || c.parked)) continue; // weave past a stopped car
-          return false; // car is in the crosswalk now
-        }
+        if (along < 4 && rearAlong > -4) return false; // a car is in the crosswalk: wait for it to clear
         if (along > 340) continue;
         if (onWalk) {
           if (c.speed > 8 && along / c.speed < tClear * 0.5) return false; // obvious red-light runner
@@ -753,36 +670,21 @@ export class World {
   private updateSignals(dt: number) {
     for (const s of this.signals) {
       s.t += dt;
-      if (s.kind === 'int') {
-        const seq: [SignalPhase, number][] = [
-          ['MG', 26], ['MY', 3], ['AR1', 1.5], ['LEAD', s.lpi ? 3 : 0], ['SG', 10], ['SY', 3], ['AR2', 2.5]
-        ];
-        let i = seq.findIndex((p) => p[0] === s.phase);
-        while (s.t >= seq[i][1]) {
-          s.t -= seq[i][1];
-          i = (i + 1) % seq.length;
-          s.phase = seq[i][0];
-        }
-      } else {
-        if (s.phase === 'G' && s.called && s.t >= 14) this.setPhase(s, 'Y');
-        else if (s.phase === 'Y' && s.t >= 3) this.setPhase(s, 'W');
-        else if (s.phase === 'W' && s.t >= 6) this.setPhase(s, 'F');
-        else if (s.phase === 'F' && s.t >= 8) {
-          this.setPhase(s, 'G');
-          s.called = false;
-        }
+      const seq: [SignalPhase, number][] = [
+        ['MG', s.called ? MIN_GREEN : MAX_GREEN], ['MY', 3], ['AR1', 1.5], ['LEAD', s.lpi ? 3 : 0], ['SG', 10], ['SY', 3], ['AR2', 2.5]
+      ];
+      let i = seq.findIndex((p) => p[0] === s.phase);
+      while (s.t >= seq[i][1]) {
+        s.t -= seq[i][1];
+        i = (i + 1) % seq.length;
+        s.phase = seq[i][0];
+        if (s.phase === 'LEAD') s.called = false; // the walk is being served
       }
     }
   }
 
-  private setPhase(s: Signal, p: SignalPhase) {
-    s.phase = p;
-    s.t = 0;
-  }
-
   mainLight(s: Signal): 'G' | 'Y' | 'R' {
-    if (s.kind === 'int') return s.phase === 'MG' ? 'G' : s.phase === 'MY' ? 'Y' : 'R';
-    return s.phase === 'G' ? 'G' : s.phase === 'Y' ? 'Y' : 'R';
+    return s.phase === 'MG' ? 'G' : s.phase === 'MY' ? 'Y' : 'R';
   }
 
   sideLight(s: Signal): 'G' | 'Y' | 'R' {
@@ -790,12 +692,9 @@ export class World {
   }
 
   pedWalk(s: Signal): 'walk' | 'flash' | 'dont' {
-    if (s.kind === 'int') {
-      if (s.phase === 'LEAD' || (s.phase === 'SG' && s.t < 5)) return 'walk';
-      if (s.phase === 'SG' || s.phase === 'SY') return 'flash';
-      return 'dont';
-    }
-    return s.phase === 'W' ? 'walk' : s.phase === 'F' ? 'flash' : 'dont';
+    if (s.phase === 'LEAD' || (s.phase === 'SG' && s.t < 5)) return 'walk';
+    if (s.phase === 'SG' || s.phase === 'SY') return 'flash';
+    return 'dont';
   }
 
   // ---------- cars ----------
@@ -835,7 +734,10 @@ export class World {
       blockedByFrog: 0,
       atRed: false,
       ranRedUntil: 0,
+      crashUntil: 0,
       turnStreet: null,
+      turnDir: 'R',
+      inTurnLane: false,
       redDecided: new Map(),
       gone: false
     };
@@ -861,15 +763,21 @@ export class World {
       let type = this.rng.weighted(DRIVER_TYPES, (d) => this.day.mix[d.id] ?? 0);
       if (type.id === 'truck' && !lane.curb) type = DRIVER_TYPES[0];
       const car = this.newCar(type, lane, entryX, 0);
-      car.speed = this.desiredSpeed(car);
+      car.speed = this.desiredSpeed(car, entryX);
       if (tail) car.speed = Math.min(car.speed, Math.sqrt(2 * BRAKE * Math.max(0, tailGap - 8)) * 0.7 + tail.speed);
       if (type.id === 'truck') {
         const side = lane.dir < 0 ? 'N' : 'S';
         const spots = BLOCK_SIDES.filter((b) => b.side === side);
         const b = this.rng.pick(spots);
         car.parkX = (b.x0 + b.x1) / 2 + lane.dir * 8;
-      } else if (lane.curb && this.rng.chance(0.14)) {
-        car.turnStreet = this.rng.pick(SIDE_STREETS).id;
+      } else {
+        // Curb lanes turn right; the inner lane (or the only lane, after a road diet) turns left.
+        const r = this.rng.next();
+        if (lane.curb && r < RIGHT_TURN_SHARE) car.turnStreet = this.rng.pick(SIDE_STREETS).id;
+        else if ((!lane.curb || this.street.roadDiet) && r >= 1 - LEFT_TURN_SHARE) {
+          car.turnStreet = this.rng.pick(SIDE_STREETS).id;
+          car.turnDir = 'L';
+        }
       }
       this.cars.push(car);
     }
@@ -883,11 +791,18 @@ export class World {
     }
   }
 
-  desiredSpeed(c: { type: DriverType }): number {
+  /** Speed a driver wants at this spot. Speed cameras make everyone keep close to the limit. */
+  desiredSpeed(c: { type: DriverType }, x?: number): number {
     const limit = this.street.speedLimit;
     if (c.type.id === 'frogmo') return mphToPx(limit);
+    if (x !== undefined && this.cameraAt(x)) return mphToPx(Math.max(10, limit + Math.min(CAMERA_OVER, c.type.speedOffset) + this.speedOffset));
     const base = c.type.ignoresSigns ? Math.max(limit, 40) : limit;
     return mphToPx(Math.max(10, base + c.type.speedOffset + this.speedOffset));
+  }
+
+  private cameraAt(x: number) {
+    const cx = Math.max(0, Math.min(W - 0.01, x));
+    return this.cameras.some((k) => cx >= k.x0 && cx < k.x1);
   }
 
   private vrects: Rect[] = [];
@@ -931,7 +846,7 @@ export class World {
 
   private yieldChance(c: Crossing): number {
     if (c.beacon) return 0.92;
-    let p = c.paint >= 1 ? 0.6 : c.paint > 0 ? 0.3 : c.kind === 'leg' ? 0.15 : 0.08;
+    let p = c.paint >= 1 ? 0.6 : c.paint > 0 ? 0.3 : 0.15;
     if (c.yieldSign) p += 0.25;
     return Math.min(0.95, p);
   }
@@ -956,7 +871,8 @@ export class World {
       c.eyesTimer = c.eyesDown ? this.rng.range(1, 2.5) : this.rng.range(1.5, 4);
     }
 
-    let target = Math.min(this.desiredSpeed(c), this.humpCap(c.x, dir, c.len));
+    let target = Math.min(this.desiredSpeed(c, c.x), this.humpCap(c.x, dir, c.len));
+    if (this.t < c.crashUntil) target = 0;
 
     // Delivery trucks stop mid-block: in a loading zone if there is one, else double-parked in the lane.
     if (c.parked) {
@@ -989,8 +905,8 @@ export class World {
       }
     }
 
-    // Planning a right turn off Main St
-    if (c.turnStreet) {
+    // Planning a turn off Main St
+    if (c.turnStreet && c.turnDir === 'R') {
       const cx = streetCenter(c.turnStreet);
       const turnX = cx - dir * 14;
       const d = (turnX - c.x) * dir;
@@ -999,6 +915,24 @@ export class World {
         const vt = this.turnSpeedAt(c.turnStreet);
         target = Math.min(target, Math.sqrt(vt * vt + 2 * COMFORT_BRAKE * Math.max(0, d)));
         if (d <= 0.5) {
+          this.convertToExit(c, cx);
+          return;
+        }
+      }
+    } else if (c.turnStreet) {
+      // Left turn: pull up to the middle of the intersection and wait for a gap in oncoming traffic.
+      const cx = streetCenter(c.turnStreet);
+      const holdX = cx + dir;
+      const d = (holdX - c.x) * dir;
+      if (d < -4) {
+        c.turnStreet = null;
+        c.inTurnLane = false;
+      } else {
+        if (this.street.roadDiet && d < 110) c.inTurnLane = true;
+        const vt = this.turnSpeedAt(c.turnStreet) * 0.85;
+        const gap = d < 60 && this.leftTurnGap(c, cx);
+        target = Math.min(target, gap ? Math.sqrt(vt * vt + 2 * COMFORT_BRAKE * Math.max(0, d)) : Math.sqrt(2 * COMFORT_BRAKE * Math.max(0, d - 0.5)));
+        if (d <= 0.5 && gap) {
           this.convertToExit(c, cx);
           return;
         }
@@ -1029,7 +963,7 @@ export class World {
     let leader: Car | null = null;
     let gap = Infinity;
     for (const o of this.cars) {
-      if (o === c || o.gone || o.lane !== lane || o.offLane) continue;
+      if (o === c || o.gone || o.lane !== lane || o.offLane || o.inTurnLane !== c.inTurnLane) continue;
       if ((o.x - c.x) * dir <= 0 && !(o.x === c.x && o.id < c.id)) continue; // not ahead of me
       const g = Math.max(0, (o.x - dir * o.len - c.x) * dir);
       if (g < gap) {
@@ -1039,7 +973,7 @@ export class World {
     }
     // Turning cars pulling across or into my lane
     for (const t of this.turners) {
-      if (t.gone || t.exit || !t.go || Math.abs(t.y - lane.cy) > 8) continue;
+      if (t.gone || !t.go || Math.abs(t.y - c.displayY) > 8) continue;
       const g = (t.x - dir * 5 - c.x) * dir;
       if (g > -2 && g < 60 && g < gap) target = Math.min(target, Math.sqrt(2 * BRAKE * Math.max(0, g - 5)) * 0.8);
     }
@@ -1072,25 +1006,26 @@ export class World {
     let yieldHold = false;
     let blockedNow = false;
     const v = Math.max(c.speed, 1);
+    const band = c.inTurnLane ? { cy: c.displayY, y0: c.displayY - 7, y1: c.displayY + 7 } : lane;
     for (const f of this.frogs) {
       if (f.state !== 'cross' && f.state !== 'wait' && f.state !== 'walk') continue;
       const along = (f.x - c.x) * dir;
       if (along < -3 || along > 420) continue;
-      const inBand = Math.abs(f.y - lane.cy) < 9;
+      const inBand = Math.abs(f.y - band.cy) < 9;
       let kind: 'cross' | 'inlane' | 'curb';
       let tEnter = 0;
       let tExit = 0;
       if (f.state === 'cross') {
-        const sp = f.type.speed;
+        const sp = f.crossSpeed;
         const down = f.crossEndY > f.y;
         if (down) {
-          if (f.y > lane.y1 + 2 || f.crossEndY < lane.y0 - 2) continue;
-          tEnter = Math.max(0, lane.y0 - 3 - f.y) / sp;
-          tExit = (lane.y1 + 3 - f.y) / sp;
+          if (f.y > band.y1 + 2 || f.crossEndY < band.y0 - 2) continue;
+          tEnter = Math.max(0, band.y0 - 3 - f.y) / sp;
+          tExit = (band.y1 + 3 - f.y) / sp;
         } else {
-          if (f.y < lane.y0 - 2 || f.crossEndY > lane.y1 + 2) continue;
-          tEnter = Math.max(0, f.y - (lane.y1 + 3)) / sp;
-          tExit = (f.y - (lane.y0 - 3)) / sp;
+          if (f.y < band.y0 - 2 || f.crossEndY > band.y1 + 2) continue;
+          tEnter = Math.max(0, f.y - (band.y1 + 3)) / sp;
+          tExit = (f.y - (band.y0 - 3)) / sp;
         }
         kind = 'cross';
       } else if (inBand) {
@@ -1101,7 +1036,7 @@ export class World {
       } else continue;
 
       if (!c.seenAt.has(f.id)) {
-        const problem = this.sightProblem(c.x, lane.cy, c.id, c.eyesDown, f);
+        const problem = this.sightProblem(c.x, band.cy, c.id, c.eyesDown, f);
         if (problem) {
           if (kind !== 'curb') f.missReason.set(c.id, problem);
           continue;
@@ -1170,7 +1105,7 @@ export class World {
         this.stats.redRunners++;
       }
     }
-    const targetY = c.offLane ? (dir < 0 ? 88 : 156) : lane.cy;
+    const targetY = c.offLane ? (dir < 0 ? 88 : 156) : c.inTurnLane ? (dir > 0 ? TURN_LANE_Y.E : TURN_LANE_Y.W) : lane.cy;
     c.displayY += (targetY - c.displayY) * Math.min(1, dt * 6);
     if ((dir > 0 && c.x - c.len > W + OFFSCREEN) || (dir < 0 && c.x + c.len < -OFFSCREEN)) c.gone = true;
   }
@@ -1185,7 +1120,7 @@ export class World {
       const behind = (c.x - dir * c.len - o.x) * dir;
       return ahead > 20 || behind > 24;
     });
-    if (clear) {
+    if (clear && !c.inTurnLane) {
       c.lane = other;
       c.stoppedFor = 0;
       c.blockedByFrog = 0;
@@ -1203,14 +1138,17 @@ export class World {
   private makeTurner(type: DriverType, street: string, from: Turner['from'], turn: 'L' | 'R', pts: Pt[], stopS: number | null, turnS: number, targetLane: Lane | null, speed: number): Turner {
     const cum = [0];
     for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y));
+    const samples: Pt[] = [];
     const t: Turner = {
       id: this.nextCarId++,
       type,
       street,
       from,
       turn,
+      key: from === 'main' ? `${street}-main-${turn}` : `${street}-${from}`, // side-street cars share one approach
       pts,
       cum,
+      samples,
       len: cum[cum.length - 1],
       s: 0,
       x: pts[0].x,
@@ -1226,10 +1164,12 @@ export class World {
       scanT: 0,
       eyesDown: false,
       eyesTimer: this.rng.range(0, 3),
-      notice: type.id === 'frogmo' ? 1 : from === 'main' ? 0.65 : turn === 'R' ? 0.6 : 0.5,
+      notice: type.id === 'frogmo' ? 1 : turn === 'L' ? 0.5 : from === 'main' ? 0.65 : 0.6,
       closeCalls: new Set(),
+      crashUntil: 0,
       gone: false
     };
+    for (let s = 0; s <= t.len + 2; s += 2) samples.push(this.pointAt(t, s));
     this.turners.push(t);
     return t;
   }
@@ -1246,26 +1186,26 @@ export class World {
       const head = [{ x, y: 4 }, { x, y: 66 }, { x, y: 90 }];
       if (turn === 'R') {
         target = LANES[0];
-        pts = [...head, { x: cx - 9, y: 97 }, { x: cx - 12, y: 101 }, { x: cx - 34, y: 101 }];
+        pts = [...head, { x: cx - 9, y: 97 }, { x: cx - 12, y: 101 }, { x: cx - 50, y: 101 }];
       } else if (!diet) {
         target = LANES[2];
-        pts = [...head, { x: cx - 6, y: 112 }, { x: cx, y: 124 }, { x: cx + 8, y: 129 }, { x: cx + 34, y: 129 }];
+        pts = [...head, { x: cx - 6, y: 112 }, { x: cx, y: 124 }, { x: cx + 8, y: 129 }, { x: cx + 50, y: 129 }];
       } else {
         target = LANES[3];
-        pts = [...head, { x: cx - 6, y: 118 }, { x: cx + 2, y: 138 }, { x: cx + 9, y: 143 }, { x: cx + 12, y: 143 }, { x: cx + 34, y: 143 }];
+        pts = [...head, { x: cx - 6, y: 118 }, { x: cx + 2, y: 138 }, { x: cx + 9, y: 143 }, { x: cx + 12, y: 143 }, { x: cx + 50, y: 143 }];
       }
     } else {
       const x = cx + 7;
       const head = [{ x, y: 236 }, { x, y: 178 }, { x, y: 154 }];
       if (turn === 'R') {
         target = LANES[3];
-        pts = [...head, { x: cx + 9, y: 147 }, { x: cx + 12, y: 143 }, { x: cx + 34, y: 143 }];
+        pts = [...head, { x: cx + 9, y: 147 }, { x: cx + 12, y: 143 }, { x: cx + 50, y: 143 }];
       } else if (!diet) {
         target = LANES[1];
-        pts = [...head, { x: cx + 6, y: 132 }, { x: cx, y: 120 }, { x: cx - 8, y: 115 }, { x: cx - 34, y: 115 }];
+        pts = [...head, { x: cx + 6, y: 132 }, { x: cx, y: 120 }, { x: cx - 8, y: 115 }, { x: cx - 50, y: 115 }];
       } else {
         target = LANES[0];
-        pts = [...head, { x: cx + 6, y: 126 }, { x: cx - 2, y: 106 }, { x: cx - 9, y: 101 }, { x: cx - 12, y: 101 }, { x: cx - 34, y: 101 }];
+        pts = [...head, { x: cx + 6, y: 126 }, { x: cx - 2, y: 106 }, { x: cx - 9, y: 101 }, { x: cx - 12, y: 101 }, { x: cx - 50, y: 101 }];
       }
     }
     const stopS = from === 'N' ? 62 : 58;
@@ -1274,12 +1214,34 @@ export class World {
 
   private convertToExit(c: Car, cx: number) {
     c.gone = true;
+    const y = c.displayY;
     let pts: Pt[];
-    if (c.lane.dir > 0) pts = [{ x: c.x, y: c.lane.cy }, { x: cx - 9, y: 148 }, { x: cx - 7, y: 156 }, { x: cx - 7, y: 240 }];
-    else pts = [{ x: c.x, y: c.lane.cy }, { x: cx + 9, y: 96 }, { x: cx + 7, y: 88 }, { x: cx + 7, y: 0 }];
-    const t = this.makeTurner(c.type, c.turnStreet!, 'main', 'R', pts, null, 0, null, c.speed);
+    if (c.turnDir === 'R') {
+      if (c.lane.dir > 0) pts = [{ x: c.x, y }, { x: cx - 9, y: 148 }, { x: cx - 7, y: 156 }, { x: cx - 7, y: 240 }];
+      else pts = [{ x: c.x, y }, { x: cx + 9, y: 96 }, { x: cx + 7, y: 88 }, { x: cx + 7, y: 0 }];
+    } else if (c.lane.dir > 0) pts = [{ x: c.x, y }, { x: cx + 5, y: y - 10 }, { x: cx + 7, y: 98 }, { x: cx + 7, y: 88 }, { x: cx + 7, y: 0 }];
+    else pts = [{ x: c.x, y }, { x: cx - 5, y: y + 10 }, { x: cx - 7, y: 146 }, { x: cx - 7, y: 156 }, { x: cx - 7, y: 240 }];
+    const t = this.makeTurner(c.type, c.turnStreet!, 'main', c.turnDir, pts, null, 0, null, c.speed);
+    t.key += c.lane.dir > 0 ? 'E' : 'W';
     t.eyesDown = c.eyesDown;
     t.seenAt = c.seenAt;
+  }
+
+  /** A left-turning Main St car needs a gap in oncoming traffic and a clear way across. */
+  private leftTurnGap(c: Car, cx: number): boolean {
+    for (const o of this.cars) {
+      if (o.gone || o.offLane || o.lane.dir === c.lane.dir) continue;
+      if (o.turnStreet === c.turnStreet && o.turnDir === 'L' && o.speed < 4) continue; // opposing left turner: both go
+      const d = (cx - o.x) * o.lane.dir;
+      if (d < -(o.len + 10) || d > 260) continue;
+      if (Math.abs(o.x - cx) < 22) return false;
+      if (d > 0 && d / Math.max(o.speed, 2) < 3.2) return false;
+    }
+    for (const t of this.turners) {
+      if (t.gone || t.street !== c.turnStreet || !t.go) continue;
+      if (Math.hypot(t.x - cx, t.y - Y.center) < 30) return false;
+    }
+    return true;
   }
 
   private pointAt(t: Turner, s: number): Pt {
@@ -1333,16 +1295,46 @@ export class World {
   private frogAhead(t: Turner): boolean {
     for (const f of this.frogs) {
       if (f.state !== 'cross' && f.state !== 'wait' && f.state !== 'walk') continue;
-      if (Math.abs(f.x - t.x) > 40 || Math.abs(f.y - t.y) > 40) continue;
-      for (let s = t.s; s <= Math.min(t.len, t.s + 34); s += 2) {
-        const p = this.pointAt(t, s);
-        if (Math.abs(p.x - f.x) < 9 && Math.abs(p.y - f.y) < 9) {
-          if (!t.eyesDown && !this.sightProblem(t.x, t.y, t.id, false, f) && this.rng.chance(0.9)) return true;
-          break;
-        }
+      if (Math.abs(f.x - t.x) > 50 || Math.abs(f.y - t.y) > 60) continue;
+      if (this.pathConflict(t, f, 34, 6) >= 0) {
+        if (!t.eyesDown && !this.sightProblem(t.x, t.y, t.id, false, f) && this.rng.chance(0.9)) return true;
       }
     }
     return false;
+  }
+
+  /** Where a frog is heading and for how long: along a crossing, or toward its next sidewalk waypoint. */
+  private frogMotion(f: Frog): { vx: number; vy: number; tMax: number } {
+    if (f.state === 'cross') {
+      return { vx: 0, vy: Math.sign(f.crossEndY - f.y) * f.crossSpeed, tMax: Math.abs(f.crossEndY - f.y) / f.crossSpeed };
+    }
+    if (f.state === 'walk' && f.path.length) {
+      const p = f.path[0];
+      const d = Math.hypot(p.x - f.x, p.y - f.y);
+      if (d > 0.01) return { vx: ((p.x - f.x) / d) * f.type.speed, vy: ((p.y - f.y) / d) * f.type.speed, tMax: d / f.type.speed };
+    }
+    return { vx: 0, vy: 0, tMax: 0 };
+  }
+
+  /**
+   * Distance along a turning car's path to the first point the frog is on now, or will be on by the
+   * time the car gets there. -1 if there is none within `look`.
+   */
+  private pathConflict(t: Turner, f: Frog, look: number, minSpeed: number): number {
+    const m = this.frogMotion(f);
+    const v = Math.max(t.speed, minSpeed);
+    const i0 = Math.ceil(t.s / 2);
+    const i1 = Math.min(t.samples.length - 1, Math.floor((t.s + look) / 2));
+    for (let i = i0; i <= i1; i++) {
+      const p = t.samples[i];
+      const ahead = i * 2 - t.s;
+      const k = Math.min(m.tMax, ahead / v + 0.5);
+      const ex = f.x + m.vx * k;
+      const ey = f.y + m.vy * k;
+      if (p.x < Math.min(f.x, ex) - 9 || p.x > Math.max(f.x, ex) + 9 || p.y < Math.min(f.y, ey) - 9 || p.y > Math.max(f.y, ey) + 9) continue;
+      if (distToSegment(p.x, p.y, f.x, f.y, ex, ey) < 9) return ahead;
+    }
+    return -1;
   }
 
   private updateTurner(t: Turner, dt: number) {
@@ -1355,10 +1347,11 @@ export class World {
     const turnV = this.turnSpeedAt(t.street) * (t.turn === 'L' ? 0.85 : 1);
     let target = t.exit ? turnV : inTurn ? turnV : SIDE_SPEED;
     if (t.exit && t.s > 40) target = SIDE_SPEED;
+    if (this.t < t.crashUntil) target = 0;
 
     // Queue behind the turner ahead on the same path
     for (const o of this.turners) {
-      if (o === t || o.gone || o.street !== t.street || o.from !== t.from) continue;
+      if (o === t || o.gone || o.key !== t.key) continue;
       const gap = o.s - t.s;
       if ((gap > 0 || (gap === 0 && o.id < t.id)) && gap < 40) target = Math.min(target, Math.sqrt(2 * BRAKE * Math.max(0, gap - 13)));
     }
@@ -1390,21 +1383,11 @@ export class World {
     const scanning = t.scanT <= 0;
     if (scanning) t.scanT = 0.25;
     const v = Math.max(t.speed, 1);
-    const look = Math.max(36, (v * v) / (2 * BRAKE) + v * 0.8 + 16);
+    const look = Math.max(56, (v * v) / (2 * BRAKE) + v * 0.8 + 24);
     for (const f of this.frogs) {
       if (f.state !== 'cross' && f.state !== 'wait' && f.state !== 'walk') continue;
-      if (Math.abs(f.x - t.x) > look + 10 || Math.abs(f.y - t.y) > look + 10) continue;
-      // nearest point on the remaining path, where the frog is now or will be shortly
-      const vy = f.state === 'cross' ? Math.sign(f.crossEndY - f.y) * f.type.speed : 0;
-      const fy2 = f.y + vy * 0.8;
-      let hit = -1;
-      for (let s = t.s; s <= Math.min(t.len, t.s + look); s += 2) {
-        const p = this.pointAt(t, s);
-        if (Math.abs(p.x - f.x) < 9 && (Math.abs(p.y - f.y) < 9 || Math.abs(p.y - fy2) < 9 || (p.y - f.y) * (p.y - fy2) < 0)) {
-          hit = s - t.s;
-          break;
-        }
-      }
+      if (Math.abs(f.x - t.x) > look + 40 || Math.abs(f.y - t.y) > look + 80) continue; // a moving frog may be headed this way
+      const hit = this.pathConflict(t, f, look, 6);
       if (hit < 0) continue;
       if (!t.seenAt.has(f.id)) {
         if (!scanning) continue;
@@ -1451,23 +1434,47 @@ export class World {
 
   // ---------- collisions ----------
   private checkCollisions() {
+    // Returns true if the vehicle hit someone. The driver then slams on the brakes.
     const check = (r: Rect, id: number, speed: number, turner: boolean, ranRed: boolean, front?: Rect) => {
-      if (speed < 8) return; // a nudge under ~4 mph is a scare, not a splat
+      let hit = false;
+      let victims = 0;
+      if (speed < 8) return hit; // a nudge under ~4 mph is a scare, not a splat
       for (const f of this.frogs) {
         if (f.state !== 'cross' && f.state !== 'wait' && f.state !== 'walk') continue;
         if (f.x + 2.5 < r.x0 || f.x - 2.5 > r.x1 || f.y + 2.5 < r.y0 || f.y - 2.5 > r.y1) continue;
         // Walking into the side of a slow car is a bump, not a splat
-        if (front && speed < 15 && (f.x + 2.5 < front.x0 || f.x - 2.5 > front.x1)) continue;
+        if (front && speed < 15 && (f.x + 2.5 < front.x0 || f.x - 2.5 > front.x1 || f.y + 2.5 < front.y0 || f.y - 2.5 > front.y1)) continue;
+        if (victims >= 2) break; // the driver slams the brakes and the rest of the group scatters
         this.kill(f, id, turner, ranRed);
+        victims++;
+        hit = true;
       }
+      return hit;
     };
     for (const c of this.cars) {
       if (c.gone || c.offLane) continue;
       const r = carRect(c);
       const front = c.lane.dir > 0 ? { ...r, x0: r.x1 - 6 } : { ...r, x1: r.x0 + 6 };
-      check(r, c.id, c.speed, false, this.t < c.ranRedUntil, front);
+      if (check(r, c.id, c.speed, false, this.t < c.ranRedUntil, front)) {
+        c.speed = Math.min(c.speed, 4);
+        c.crashUntil = this.t + 4;
+      }
     }
-    for (const t of this.turners) if (!t.gone) check(turnerRect(t), t.id, t.speed, true, false);
+    for (const t of this.turners) {
+      if (t.gone) continue;
+      // The front of a turning car is the side facing where it's heading.
+      const ahead = this.pointAt(t, t.s + 4);
+      const hx = ahead.x - t.x;
+      const hy = ahead.y - t.y;
+      const r = turnerRect(t);
+      const front = Math.abs(hx) >= Math.abs(hy)
+        ? hx > 0 ? { ...r, x0: r.x1 - 4 } : { ...r, x1: r.x0 + 4 }
+        : hy > 0 ? { ...r, y0: r.y1 - 4 } : { ...r, y1: r.y0 + 4 };
+      if (check(r, t.id, t.speed, true, false, front)) {
+        t.speed = Math.min(t.speed, 4);
+        t.crashUntil = this.t + 4;
+      }
+    }
   }
 
   private whereIs(f: Frog): string {
@@ -1483,17 +1490,13 @@ export class World {
     if (f.state === 'walk' && st && (f.y < Y.roadTop || f.y > Y.roadBottom)) return `crossing ${title(st.name)} on the sidewalk`;
     if (f.state !== 'cross') return `in the road by the ${nearestPlace()}`;
     const c = f.crossing;
-    if (c && c.kind === 'leg' && c.street) return `in the ${title(sideStreet(c.street).name)} crosswalk`;
-    if (c && c.kind === 'mid') return `in the mid-block crossing by the ${nearestPlace()}`;
-    return `mid-block by the ${nearestPlace()}`;
+    if (c) return `in the ${title(sideStreet(c.street).name)} crosswalk`;
+    return `in the road by the ${nearestPlace()}`;
   }
 
   private kill(f: Frog, vehicleId: number, turner: boolean, ranRed: boolean) {
     let cause: DeathCause;
-    const inRoad = f.y > Y.roadTop - 3 && f.y < Y.roadBottom + 3;
-    const inRoadWalking = inRoad && (f.state === 'walk' || (f.state === 'wait' && f.noRamp));
-    if (inRoadWalking) cause = f.noRamp ? 'noramp' : 'nosidewalk';
-    else if (turner) cause = 'turn';
+    if (turner) cause = 'turn';
     else if (ranRed) cause = 'red';
     else {
       const missed = f.missReason.get(vehicleId);
@@ -1548,6 +1551,12 @@ export class World {
   }
 }
 
+/** Which side of Main St a turning car leaves by. */
+export function exitSide(c: Car): 'N' | 'S' {
+  const eastbound = c.lane.dir > 0;
+  return eastbound === (c.turnDir === 'R') ? 'S' : 'N';
+}
+
 export function carRect(c: Car): Rect {
   const dir = c.lane.dir;
   const x0 = dir > 0 ? c.x - c.len : c.x;
@@ -1557,6 +1566,15 @@ export function carRect(c: Car): Rect {
 
 export function turnerRect(t: Turner): Rect {
   return { x0: t.x - 5, x1: t.x + 5, y0: t.y - 5, y1: t.y + 5, kind: 'car', carId: t.id };
+}
+
+/** Distance from point P to segment AB. */
+function distToSegment(px: number, py: number, ax: number, ay: number, bx: number, by: number): number {
+  const dx = bx - ax;
+  const dy = by - ay;
+  const len2 = dx * dx + dy * dy;
+  const k = len2 > 0 ? Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / len2)) : 0;
+  return Math.hypot(px - (ax + dx * k), py - (ay + dy * k));
 }
 
 /** Does segment AB pass through rectangle r? (Liang-Barsky clip) */

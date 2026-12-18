@@ -12,7 +12,7 @@
   "label": "Yield-to-frogs sign",
   "short": "YIELD SIGN",
   "cost": 1000,
-  "where": "Any unsignaled crossing",
+  "where": "Unsignaled crosswalks",
   "help": "An in-street sign. More drivers stop for frogs waiting at that crossing."
  },
  {
@@ -28,7 +28,7 @@
   "label": "Crosswalk paint",
   "short": "CROSSWALK",
   "cost": 2000,
-  "where": "Any crossing",
+  "where": "Any crosswalk",
   "help": "Frogs gather at marked crossings and drivers yield more often."
  },
  {
@@ -45,7 +45,7 @@
   "short": "CURB CUTS",
   "cost": 3000,
   "where": "Both ends of a crossing",
-  "help": "Ramps let wheelchairs and strollers cross here instead of rolling in traffic."
+  "help": "Ramps at both ends. Without them, wheelchairs and strollers bump down the curb and cross slowly."
  },
  {
   "id": "loading",
@@ -80,13 +80,12 @@
   "help": "Slows every driver near it, speeders included."
  },
  {
-  "id": "refuge",
-  "label": "Refuge island",
-  "short": "REFUGE ISLAND",
+  "id": "camera",
+  "label": "Speed camera",
+  "short": "SPEED CAMERA",
   "cost": 8000,
-  "where": "Mid-block crossings",
-  "help": "Frogs cross one direction at a time. Needs the road diet.",
-  "needs": "diet"
+  "where": "Each half of Main St",
+  "help": "Tickets by mail. Speeders and aggressive drivers keep to the limit where it watches."
  },
  {
   "id": "bulb",
@@ -110,8 +109,8 @@
   "label": "Crossing signal",
   "short": "CROSSING SIGNAL",
   "cost": 30000,
-  "where": "Mid-block crossings, Center St, East Ave",
-  "help": "Cars stop on red. Impatient frogs may still cross if the wait is long."
+  "where": "Center St, East Ave",
+  "help": "A full traffic light. Cars stop on red; frogs get a walk signal."
  },
  {
   "id": "diet",
@@ -119,6 +118,6 @@
   "short": "ROAD DIET",
   "cost": 50000,
   "where": "Whole road",
-  "help": "4 lanes become 2 plus a center turn lane. Ends second-lane crashes, slows traffic."
+  "help": "4 lanes become 2 plus a center turn lane. Ends second-lane crashes, slows traffic, gives left turners a lane."
  }
 ]

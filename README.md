@@ -36,5 +36,3 @@ What's in this build:
 - `src/scenes/StreetScene.ts` — all drawing, screens and input (Phaser 4).
 
 Keyboard: Space pause, 1/2/3 speed, D sightlines, Esc closes the shop.
-# no-frogs-died-on-saturday
-# no-frogs-died-on-saturday

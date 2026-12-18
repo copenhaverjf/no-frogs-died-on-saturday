@@ -1,12 +1,11 @@
 import {
   BLOCK_SIDES,
+  CAMERAS,
   CORNERS,
   CROSSINGS,
-  DRIVEWAYS,
   HUMPS,
   PARKING_SPOTS,
   POLES,
-  SIDEWALK_GAPS,
   SIGNAL_SLOTS,
   SIDE_STREETS,
   STREET_CONTROL,
@@ -24,13 +23,12 @@ export interface StreetState {
   curbCuts: string[]; // crossing ids (ramps at both ends)
   loading: string[]; // block side ids
   humps: string[]; // hump ids
-  sidewalks: string[]; // sidewalk gap ids that have been filled
+  cameras: string[]; // speed camera ids
   bulbs: string[]; // crossing ids with curb extensions at both ends
   beacons: string[]; // crossing ids
   lpi: string[]; // side street ids
   signals: string[]; // signal slot ids, plus 'west' which starts signalized
   roadDiet: boolean;
-  refuges: string[]; // mid-block crossing ids
 }
 
 export const initialStreet = (): StreetState => ({
@@ -43,32 +41,28 @@ export const initialStreet = (): StreetState => ({
   curbCuts: [],
   loading: [],
   humps: [],
-  sidewalks: [],
+  cameras: [],
   bulbs: [],
   beacons: [],
   lpi: [],
   signals: ['west'],
-  roadDiet: false,
-  refuges: []
+  roadDiet: false
 });
 
 export const cloneStreet = (s: StreetState): StreetState => JSON.parse(JSON.stringify(s));
 
 export const paintLevel = (s: StreetState, crossingId: string) => s.paint[crossingId] ?? 0;
 
-/** Signal that controls a crossing, if any: an intersection signal for its legs, or a mid-block one. */
+/** Signal that controls a crossing, if any. */
 export const signalFor = (s: StreetState, crossingId: string): string | null => {
   const c = CROSSINGS.find((k) => k.id === crossingId);
-  if (!c) return null;
-  if (c.street && s.signals.includes(c.street)) return c.street;
-  if (s.signals.includes(c.id)) return c.id;
-  return null;
+  return c && s.signals.includes(c.street) ? c.street : null;
 };
 
 export const controlOf = (s: StreetState, streetId: string): 'signal' | 'stop' | 'yield' =>
   s.signals.includes(streetId) ? 'signal' : STREET_CONTROL[streetId] === 'signal' ? 'stop' : STREET_CONTROL[streetId];
 
-/** Parking spots that are still allowed after daylighting, paint, bulb-outs, loading zones and driveways. */
+/** Parking spots that are still allowed after daylighting, paint, bulb-outs and loading zones. */
 export const allowedSpots = (s: StreetState): ParkingSpot[] =>
   PARKING_SPOTS.filter((p) => {
     for (const cid of s.daylight) {
@@ -83,13 +77,12 @@ export const allowedSpots = (s: StreetState): ParkingSpot[] =>
       const b = BLOCK_SIDES.find((k) => k.id === id)!;
       if (b.side === p.side && p.x1 > b.x0 && p.x0 < b.x1) return false;
     }
-    for (const d of DRIVEWAYS) if (p.x1 > d - 5 && p.x0 < d + 5) return false;
     return true;
   });
 
 export type ItemId =
   | 'speed' | 'yield' | 'ntor' | 'paint' | 'daylight' | 'curbcut' | 'loading' | 'light'
-  | 'lpi' | 'hump' | 'sidewalk' | 'refuge' | 'bulb' | 'beacon' | 'signal' | 'diet';
+  | 'lpi' | 'hump' | 'camera' | 'bulb' | 'beacon' | 'signal' | 'diet';
 
 export interface Slot {
   id: string;
@@ -119,9 +112,6 @@ export function openSlots(s: StreetState, item: ItemId): Slot[] {
       return CROSSINGS.filter((c) => !s.bulbs.includes(c.id)).map(crossingSlot);
     case 'beacon':
       return CROSSINGS.filter((c) => paintLevel(s, c.id) >= 1 && !s.beacons.includes(c.id) && !signalFor(s, c.id)).map(crossingSlot);
-    case 'refuge':
-      if (!s.roadDiet) return [];
-      return CROSSINGS.filter((c) => c.kind === 'mid' && !s.refuges.includes(c.id)).map(crossingSlot);
     case 'daylight':
       return CORNERS.filter((c) => !s.daylight.includes(c.id)).map((c) => ({ id: c.id, label: 'corner', x: c.x0, y: c.my - 6, w: c.x1 - c.x0, h: 12 }));
     case 'light':
@@ -130,14 +120,10 @@ export function openSlots(s: StreetState, item: ItemId): Slot[] {
       return BLOCK_SIDES.filter((b) => !s.loading.includes(b.id)).map((b) => ({ id: b.id, label: b.label, x: b.x0, y: b.side === 'N' ? 82 : 150, w: b.x1 - b.x0, h: 12 }));
     case 'hump':
       return HUMPS.filter((h) => !s.humps.includes(h.id)).map((h) => ({ id: h.id, label: 'speed hump', x: h.x - 4, y: 94, w: 8, h: 56 }));
-    case 'sidewalk':
-      return SIDEWALK_GAPS.filter((g) => !s.sidewalks.includes(g.id)).map((g) => ({ id: g.id, label: g.label, x: g.x0, y: 162, w: g.x1 - g.x0, h: 12 }));
+    case 'camera':
+      return CAMERAS.filter((k) => !s.cameras.includes(k.id)).map((k) => ({ id: k.id, label: k.label, x: k.x - 6, y: 116, w: 12, h: 12 }));
     case 'signal':
-      return SIGNAL_SLOTS.filter((k) => !s.signals.includes(k.id)).map((k) =>
-        k.kind === 'ped'
-          ? { id: k.id, label: k.label, x: k.x - 5, y: 82, w: 10, h: 80 }
-          : { id: k.id, label: k.label, x: k.x - 16, y: 82, w: 32, h: 80 }
-      );
+      return SIGNAL_SLOTS.filter((k) => !s.signals.includes(k.id)).map((k) => ({ id: k.id, label: k.label, x: k.x - 16, y: 82, w: 32, h: 80 }));
     case 'ntor':
     case 'lpi': {
       const have = item === 'ntor' ? s.ntor : s.lpi;
@@ -177,9 +163,6 @@ export function build(s: StreetState, item: ItemId, slotId: string): string {
     case 'beacon':
       s.beacons.push(slotId);
       return 'Flashing beacon installed.';
-    case 'refuge':
-      s.refuges.push(slotId);
-      return 'Refuge island built.';
     case 'daylight':
       s.daylight.push(slotId);
       return 'Corner daylighted: parking removed.';
@@ -192,9 +175,9 @@ export function build(s: StreetState, item: ItemId, slotId: string): string {
     case 'hump':
       s.humps.push(slotId);
       return 'Speed hump installed.';
-    case 'sidewalk':
-      s.sidewalks.push(slotId);
-      return 'Sidewalk poured.';
+    case 'camera':
+      s.cameras.push(slotId);
+      return 'Speed camera switched on.';
     case 'signal':
       s.signals.push(slotId);
       return 'Crossing signal installed.';

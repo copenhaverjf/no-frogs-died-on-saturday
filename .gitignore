@@ -4,6 +4,8 @@ node_modules/
 # Build output: rebuilt by `npm run build` (the GitHub Action does this)
 dist/
 
+.idea/
+
 # Editor and system clutter
 .DS_Store
 *.log

@@ -60,26 +60,21 @@ export const SIDE_STREETS: SideStreet[] = [
 export const inIntersection = (x: number, pad = 0) =>
   SIDE_STREETS.some((s) => x > s.x0 - pad && x < s.x1 + pad);
 
-export type CrossingKind = 'leg' | 'mid' | 'jay';
-
 export interface CrossingSlot {
   id: string;
   x: number;
-  kind: CrossingKind;
   label: string;
-  street?: string; // side street id for intersection legs
+  street: string; // the side street this crosswalk sits beside
 }
 
-/** Places where a crosswalk can be painted. Intersection legs are legal crossings even unpainted. */
+/** The only places frogs cross Main St: one crosswalk on each side of each intersection. */
 export const CROSSINGS: CrossingSlot[] = [
-  { id: 'west-w', street: 'west', x: 38, kind: 'leg', label: 'West Ave, west side' },
-  { id: 'west-e', street: 'west', x: 82, kind: 'leg', label: 'West Ave, east side' },
-  { id: 'mid-1', x: 150, kind: 'mid', label: 'Mid-block by the bus stop' },
-  { id: 'center-w', street: 'center', x: 218, kind: 'leg', label: 'Center St, west side' },
-  { id: 'center-e', street: 'center', x: 262, kind: 'leg', label: 'Center St, east side' },
-  { id: 'mid-2', x: 330, kind: 'mid', label: 'Mid-block by the diner' },
-  { id: 'east-w', street: 'east', x: 398, kind: 'leg', label: 'East Ave, west side' },
-  { id: 'east-e', street: 'east', x: 442, kind: 'leg', label: 'East Ave, east side' }
+  { id: 'west-w', street: 'west', x: 38, label: 'West Ave, west side' },
+  { id: 'west-e', street: 'west', x: 82, label: 'West Ave, east side' },
+  { id: 'center-w', street: 'center', x: 218, label: 'Center St, west side' },
+  { id: 'center-e', street: 'center', x: 262, label: 'Center St, east side' },
+  { id: 'east-w', street: 'east', x: 398, label: 'East Ave, west side' },
+  { id: 'east-e', street: 'east', x: 442, label: 'East Ave, east side' }
 ];
 
 export interface Pole {
@@ -190,8 +185,8 @@ export const STREET_CONTROL: Record<string, 'signal' | 'stop' | 'yield'> = {
 
 /** Waiting spots at the curb, and with a curb extension (bulb-out) built. */
 export const BULB_WAIT_Y = { N: 93, S: 151 };
-/** Where frogs end up when forced into the travel lane (no ramp, no sidewalk). */
-export const ROAD_EDGE_Y = { N: 98, S: 146 };
+/** Where a wheelchair or stroller sits after bumping down a curb with no ramp: in the street, at the crosswalk. */
+export const OFF_CURB_Y = { N: 88, S: 156 };
 
 export const HUMPS = [
   { id: 'h1', x: 112 },
@@ -207,18 +202,16 @@ export const BLOCK_SIDES = [
   { id: 'S2', side: 'S' as const, x0: 268, x1: 306, label: 'south side, by the diner' }
 ];
 
-/** Missing sidewalk at the start of the week: frogs walk at the edge of the travel lane here. */
-export const SIDEWALK_GAPS: { id: string; side: 'N' | 'S'; x0: number; x1: number; label: string }[] = [];
-
-/** Driveways are flush with the road: where wheelchairs get on and off without curb cuts. */
-export const DRIVEWAYS = [20, 106, 198, 286, 380, 460];
-
-/** Where a crossing signal can be built. Intersections become fully signalized. */
+/** Where a traffic signal can be built. West Ave starts with one. */
 export const SIGNAL_SLOTS = [
-  { id: 'mid-1', kind: 'ped' as const, x: 150, label: 'Mid-block by the bus stop' },
-  { id: 'center', kind: 'int' as const, x: 240, label: 'Center St' },
-  { id: 'mid-2', kind: 'ped' as const, x: 330, label: 'Mid-block by the diner' },
-  { id: 'east', kind: 'int' as const, x: 420, label: 'East Ave' }
+  { id: 'center', x: 240, label: 'Center St' },
+  { id: 'east', x: 420, label: 'East Ave' }
+];
+
+/** Speed cameras: each one covers half of Main St, both directions. */
+export const CAMERAS = [
+  { id: 'cam-w', x0: 0, x1: 240, x: 150, label: 'West Ave to Center St' },
+  { id: 'cam-e', x0: 240, x1: 480, x: 330, label: 'Center St to East Ave' }
 ];
 
 export const sideStreet = (id: string) => SIDE_STREETS.find((s) => s.id === id)!;
