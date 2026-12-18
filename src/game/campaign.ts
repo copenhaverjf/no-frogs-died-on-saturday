@@ -2,7 +2,7 @@ import { DAYS, IMPROVEMENTS } from '../sim/content';
 import { build, cloneStreet, initialStreet, openSlots, type ItemId, type StreetState } from '../sim/street';
 import type { DayStats } from '../sim/world';
 
-export const START_MONEY = 15000;
+export const START_MONEY = 20000;
 
 /** Base payout grows each day to reward investing early. */
 export const basePayout = (dayIndex: number) => 10000 + 2000 * dayIndex;

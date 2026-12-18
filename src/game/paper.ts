@@ -75,7 +75,7 @@ export function writePaper(c: Campaign): Paper {
         'Parked cars line the curb right up to every corner, and there are no curb cuts anywhere.',
       cityHall:
         'West Ave has a traffic light. Center St has stop signs and East Ave has none.\n\n' +
-        'Council budget: $15,000 to start, with more each day the city manager hits the target.',
+        'Council budget: $20,000 to start, with more each day the city manager hits the target.',
       events: eventsTxt,
       goal,
       obits: [],

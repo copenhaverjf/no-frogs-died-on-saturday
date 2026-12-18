@@ -3,7 +3,7 @@
   "id": "speed",
   "label": "Speed limit -5 mph",
   "short": "SPEED LIMIT -5",
-  "cost": 1000,
+  "cost": 2000,
   "where": "Whole road",
   "help": "Lowers the limit 5 mph (min 20). Most drivers slow down; speeders ignore signs."
  },
@@ -75,7 +75,7 @@
   "id": "hump",
   "label": "Speed hump",
   "short": "SPEED HUMP",
-  "cost": 6000,
+  "cost": 5000,
   "where": "4 spots between crossings",
   "help": "Slows every driver near it, speeders included."
  },
@@ -99,7 +99,7 @@
   "id": "beacon",
   "label": "Flashing beacon",
   "short": "FLASHING BEACON",
-  "cost": 15000,
+  "cost": 10000,
   "where": "Painted crossings, no signal",
   "help": "Frog-activated lights. Most drivers stop when it flashes. Needs paint.",
   "needs": "paint"
@@ -108,7 +108,7 @@
   "id": "signal",
   "label": "Crossing signal",
   "short": "CROSSING SIGNAL",
-  "cost": 30000,
+  "cost": 20000,
   "where": "Center St, East Ave",
   "help": "A full traffic light. Cars stop on red; frogs get a walk signal."
  },
@@ -116,7 +116,7 @@
   "id": "diet",
   "label": "Road diet",
   "short": "ROAD DIET",
-  "cost": 50000,
+  "cost": 40000,
   "where": "Whole road",
   "help": "4 lanes become 2 plus a center turn lane. Ends second-lane crashes, slows traffic, gives left turners a lane."
  }

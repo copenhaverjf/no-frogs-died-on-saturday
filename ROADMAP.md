@@ -2,7 +2,7 @@
 
 This file records how the project got to where it is: the concept, the design decisions and why they were made, what was built in each version, how the code works, what tuning showed, and what is still open. It is written so that someone new to the project (a person or an AI assistant) can pick it up without the original conversation.
 
-Last updated: 17 December 2026, at version 0.3 plus a driver-mix tweak and a terminology change.
+Last updated: 17 December 2026, at version 0.4.
 
 ---
 
@@ -51,6 +51,8 @@ These were settled with the project owner early on and still hold unless noted.
 | Leaderboard score | Total frogs saved across the week. (Planned, not built.) |
 | Morning paper | *The Lily Pad Ledger*: traffic, city hall and complaints, upcoming events, and obituaries. |
 | Terminology | The player is the **city manager** (renamed from "street designer" in December 2026). |
+| Where frogs cross | Only at the six intersection crosswalks. No jaywalking and no mid-block crossings (v0.4). |
+| Perfect Saturday | Reliably reachable: at least 8 of 10 Saturdays with zero deaths once the winning street is built (v0.4). |
 
 ---
 
@@ -58,7 +60,7 @@ These were settled with the project owner early on and still hold unless noted.
 
 ### Plan document
 
-A full game plan was written as a Claude Doc titled *"No Frogs Died on Saturday — Game Plan"*. It covers the pillars, the core loop, the street, the simulation model, frogs, drivers, the improvement catalog, the week, the paper, art and audio, tech options and a roadmap. **Note:** that doc still says "street designer", lists a sidewalk improvement, a $100 per-frog payout and 16 items. This file and the code are more current.
+A full game plan was written as a Claude Doc titled *"No Frogs Died on Saturday — Game Plan"*. It covers the pillars, the core loop, the street, the simulation model, frogs, drivers, the improvement catalog, the week, the paper, art and audio, tech options and a roadmap. **Note:** that doc is out of date. It still says "street designer", lists a sidewalk improvement, mid-block crossings, refuge islands, a $100 per-frog payout, the old prices and 16 items, and has no speed cameras. This file and the code are more current.
 
 ### v0.1 — Phase 1 gray-box prototype
 
@@ -97,6 +99,38 @@ A full game plan was written as a Claude Doc titled *"No Frogs Died on Saturday 
 - **Saturday gets more Frogmo (driverless) rides** because of the club and dining on Main St. The Saturday paper mentions it.
 - **"Street designer" renamed to "city manager"** everywhere in the game.
 
+### v0.4 — Intersections only, left turns, a winnable Saturday (owner requests)
+
+Owner requests:
+- **Frogs cross Main St only at the six intersection crosswalks.** Jaywalking, the two mid-block crossings, driveways and the refuge island are gone. Without curb cuts, wheelchairs and strollers bump down the curb at the crosswalk, cross at about half speed, and struggle back up the far curb.
+- **Sunday driver mix:** 90% commuters, 5% speeders, 5% Frogmo. No distracted or aggressive drivers and no trucks.
+- **Main St cars turn left onto the side streets.** Before the road diet a left turner waits in the inner lane and blocks it. After the road diet it moves into the center turn lane. Either way it waits for a gap in oncoming traffic.
+- **New prices** (see the improvements table) and a **$20,000 starting budget**.
+- **A perfect Saturday should be reliably reachable** (at least 8 of 10 Saturdays) once the right improvements are built.
+
+New item:
+- **Speed camera** ($8,000, one for each half of Main St). Near a camera every driver keeps within 3 mph of the limit, including speeders and aggressive drivers. Added because playtesting showed speeders and distracted drivers as the hardest problem.
+
+Simulation fixes found while balancing (each one caused deaths the player could not fix):
+- Side-street cars finished their turn inside the crosswalk and became full-length Main St cars on top of frogs crossing on the walk signal. Turn paths now end past the crosswalk.
+- Frogs waiting at a signal crossed blindly after 20 seconds. The "just go" rule now applies only at unsignaled crossings.
+- Frogs walked through cars stopped in the crosswalk and were hit when the car moved. Frogs now wait for the crosswalk to clear.
+- Side-street right and left turners used separate queues on the same approach, drove on top of each other and hid frogs from each other.
+- Turning drivers only predicted crossing frogs 0.8 s ahead and treated walking frogs as standing still. They now predict where any moving frog will be when the car gets there.
+- A frog walking into the side of a slow turning car counted as a splat. It is now a bump, as with Main St cars.
+- One car could kill a whole group at once. A driver who hits a frog now stops for 4 seconds, and one crash kills at most 2 frogs.
+
+Design changes to support the balance:
+- **Signals respond to the walk button.** Once a frog is waiting, Main St green ends after 12 s instead of running the full 26 s.
+- **Frogs crossing against a green light** wait for a clearly safe gap. Impatience no longer shrinks their safety margin there.
+- **Kids wait longer for the walk signal** (12 s → 20 s), night-out frogs too (12 s → 15 s).
+- **The field trip uses a new frog type, "Kid on a field trip":** the class walks at a group pace and waits for the walk signal, but the kids are still small and hard to see.
+- **New daily goals:** 10 / 10 / 9 / 8 / 5 / 3 / 0. Without jaywalking, and with the turning fixes, the street is much safer and the old goals were far too loose.
+- **The morning paper says where each event's frogs will cross** (for example, "The class will cross Main St at Center St").
+- Removed the unused "no sidewalk" cause of death and the jaywalking count.
+
+New tuning scripts: `scripts/campaign.ts` plays whole weeks with a buying plan and the real budget; `scripts/deaths.ts` lists every death with its circumstances; `scripts/simulate.ts` now shows each build's cost and zero-death rate.
+
 ---
 
 ## 4. How the game works now
@@ -111,67 +145,73 @@ Title → **Morning paper** (front page, then obituaries) → **Plan** (shop + m
 
 ### The street (480 × 270 world, about 0.8 ft per pixel)
 
-- Main St runs east–west: 4 travel lanes (westbound on the north half), curbside parking both sides, sidewalks, buildings.
+- Main St runs east–west: 4 travel lanes (westbound on the north half), curbside parking both sides, continuous sidewalks, buildings.
 - Side streets: **West Ave** (traffic signal), **Center St** (stop signs on the side street), **East Ave** (uncontrolled, side street yields).
 - Destinations on both sides: apartments, grocery, pharmacy, yoga, bistro, bus stop, school, diner, Club Croak, park.
-- Crossing slots: six intersection legs (all painted at start) and two mid-block spots (by the bus stop and by the diner).
-- 8 light poles (2 working at start), 12 corners for daylighting, 4 speed-hump spots, 4 loading-zone spots, driveways.
+- Crossings: six intersection crosswalks, one on each side of each side street, all painted at the start. These are the only places frogs cross Main St.
+- 8 light poles (2 working at start), 12 corners for daylighting, 4 speed-hump spots, 4 loading-zone spots, 2 speed-camera spots, signal spots at Center St and East Ave.
 
 ### The simulation model
 
 Every crossing comes down to three questions; every improvement changes the answer to at least one:
 
-1. **Where and when does the frog cross?** Route choice weighs detour distance against the frog's patience. Frogs obey walk signals up to their patience, then judge gaps. Frogs assume every car goes about 28 mph, so faster cars fool them.
+1. **Where and when does the frog cross?** Each frog picks the intersection crosswalk that best balances walking distance against signals, paint, beacons and (for wheelchairs and strollers) curb cuts. Frogs obey walk signals up to their patience, then judge gaps. Frogs assume every car goes about 28 mph, so faster cars fool them.
 2. **Does the driver see the frog?** Sight range shrinks at night unless the frog is under a light. Parked cars, double-parked trucks and other vehicles block sightlines. Phone-distracted drivers miss things. Turning drivers mostly watch for cars, not frogs.
 3. **Can the driver stop in time?** Reaction time plus braking distance, which grows with the square of speed.
 
 Notable behaviors:
 - **Multiple-threat crash:** on 4 lanes, a car stopped for a frog hides it from the car in the next lane. The road diet fixes this.
+- **Turning traffic:** side-street cars turn left and right onto Main St; Main St cars turn right, and left (about 10% of inner-lane cars, or of all cars after a road diet), onto the side streets. Turning drivers predict where moving frogs will be, but they notice frogs less reliably than cars, and drivers on phones can miss them entirely.
+- **Signals** cycle Main St green, yellow, all-red, an optional 3-second leading pedestrian interval, then side-street green with the walk signal. Main St green lasts 26 s, or 12 s once a frog has pushed the walk button.
+- **Crossing against the light:** after their patience runs out, frogs at a signal may cross against it, but only in a clearly safe gap. At unsignaled crossings a frog that has waited 20 s goes regardless.
+- **No curb cuts:** wheelchairs and strollers cross at about half speed and get stuck at the far curb, but they misjudge gaps as if they could cross at full speed.
 - Red-light running is decided once per car per signal (distracted 6%, aggressive 4%, others 1%, Frogmo never).
-- Bumps under about 4 mph, or a frog walking into the side of a slow car, count as close calls, not deaths.
+- Bumps under about 4 mph, or a frog walking into the side of a slow car, count as close calls, not deaths. A driver who hits a frog stops for 4 seconds, and one crash kills at most 2 frogs.
 - The simulation is deterministic: the same seed plus the same purchases replays the same day. This is meant for a future leaderboard that re-runs submitted weeks to verify scores.
 
-**Causes of death** (shown in the report and obituaries, each with a fix): car too fast to stop; not seen in the dark; stepped out from behind parked cars; hidden behind another vehicle; driver on a phone; driver didn't expect a frog; turning driver looked the other way; driver ran a red light; rolling in traffic with no curb cuts. ("Walking in the road: no sidewalk" still exists in code but can no longer happen.)
+**Causes of death** (shown in the report and obituaries, each with a fix): car too fast to stop; not seen in the dark; stepped out from behind parked cars; hidden behind another vehicle; driver on a phone; driver didn't expect a frog; turning driver looked the other way; driver ran a red light; stuck in traffic with no curb cuts.
 
 ### Improvements (15)
 
-| Item | Cost    | Where | Effect |
-|---|---------|---|---|
-| Speed limit −5 mph | $2,000  | Whole road (min 20 mph) | Most drivers slow down; speeders ignore signs |
-| Yield-to-frogs sign | $1,000  | Unsignaled crossings | More drivers yield; turning drivers notice frogs more |
-| No turn on red | $1,000  | Signalized intersections | Stops side-street right turns on red |
-| Crosswalk paint | $2,000  | Any crossing | Frogs gather there; drivers yield more |
-| Daylighting | $2,000  | Any corner | Removes corner parking; better sightlines |
-| Curb cuts | $3,000  | Both ends of a crossing | Wheelchairs and strollers use the crosswalk |
-| Loading zone | $4,000  | One side of one block | Trucks pull in instead of double-parking |
-| Street light | $5,000  | Empty poles | Night visibility in a circle |
-| Leading pedestrian interval | $5,000  | Signalized intersections | 3-second head start; turning drivers see frogs |
-| Speed hump | $5,000  | 4 spots | Slows everyone, speeders included |
-| Refuge island | $8,000  | Mid-block crossings, needs road diet | Two-stage crossing |
-| Curb extension | $10,000 | Any crossing | Shorter crossing, clear sightlines, slower turns |
-| Flashing beacon | $10,000 | Painted crossings without a signal | Most drivers stop when it flashes |
-| Crossing signal | $20,000 | Mid-block crossings, Center St, East Ave | Cars stop on red |
-| Road diet | $40,000 | Whole road | 2 lanes + center turn lane; ends multiple-threat crashes |
+| Item | Cost | Where | Effect |
+|---|---|---|---|
+| Speed limit −5 mph | $2,000 | Whole road (min 20 mph) | Most drivers slow down; speeders ignore signs |
+| Yield-to-frogs sign | $1,000 | Unsignaled crosswalks | More drivers yield; turning drivers notice frogs more |
+| No turn on red | $1,000 | Signalized intersections | Stops side-street right turns on red |
+| Crosswalk paint | $2,000 | Any crosswalk | Frogs gather there; drivers yield more. **All six start painted, so there is currently nothing to buy.** |
+| Daylighting | $2,000 | Any corner | Removes corner parking; better sightlines |
+| Curb cuts | $3,000 | Both ends of a crosswalk | Wheelchairs and strollers cross at full speed |
+| Loading zone | $4,000 | One side of one block | Trucks pull in instead of double-parking |
+| Street light | $5,000 | Empty poles | Night visibility in a circle |
+| Leading pedestrian interval | $5,000 | Signalized intersections | 3-second head start; turning drivers see frogs |
+| Speed hump | $5,000 | 4 spots | Slows everyone, speeders included |
+| Speed camera | $8,000 | Each half of Main St | Everyone keeps within 3 mph of the limit, speeders and aggressive drivers included |
+| Curb extension | $10,000 | Any crosswalk | Shorter crossing, clear sightlines, slower turns |
+| Flashing beacon | $10,000 | Painted crosswalks without a signal | Most drivers stop when it flashes |
+| Traffic signal | $20,000 | Center St, East Ave | Cars stop on red; frogs get a walk signal |
+| Road diet | $40,000 | Whole road | 2 lanes + center turn lane; ends multiple-threat crashes, gives left turners a lane |
 
-Note: curb cuts and curb extensions are bought **per crossing (both ends)**, not per corner as the original plan said, to keep the map from filling with tiny buttons.
+Notes:
+- Curb cuts and curb extensions are bought **per crosswalk (both ends)**, not per corner as the original plan said, to keep the map from filling with tiny buttons.
+- Filling every slot costs about $290,000 (more if beacons and yield signs go in before signals replace them). A player who meets every goal has earned about $245,000 by Saturday morning.
 
 ### The week
 
 | Day | Frogs | Max deaths | Traffic | Event |
 |---|---|---|---|---|
-| Sunday | 40 | 16 | 0.8× | Quiet Sunday |
-| Monday | 60 | 18 | 1.1× | Rush hour and deliveries |
-| Tuesday | 80 | 16 | 1.0× | Farmers market at the park (strollers, elders, wheelchairs) |
-| Wednesday | 100 | 12 | 1.1× | Field trip: 24 kids, school to grocery, 2 pm |
-| Thursday | 120 | 7 | 1.2× | Convention arrivals by bus |
-| Friday | 150 | 3 | 1.2× | Bar crawl, Bistro to Club Croak, after 8 pm |
-| Saturday | 200 | 0 | 1.2× | Gala at the Bistro and club night |
+| Sunday | 40 | 10 | 0.8× | Quiet Sunday |
+| Monday | 60 | 10 | 1.1× | Rush hour and deliveries |
+| Tuesday | 80 | 9 | 1.0× | Farmers market at the park (strollers, elders, wheelchairs); they cross at West Ave and East Ave |
+| Wednesday | 100 | 8 | 1.1× | Field trip: a class of 24, school to grocery, 2 pm; they cross at Center St |
+| Thursday | 120 | 5 | 1.2× | Convention arrivals by bus; they cross at Center St |
+| Friday | 150 | 3 | 1.2× | Bar crawl, Bistro to Club Croak, after 8 pm; they cross at East Ave |
+| Saturday | 200 | 0 | 1.2× | Gala at the Bistro and club night, after dark |
 
 **Driver mix by day:**
 
 | Day | Commuter | Speeder | Distracted | Aggressive | Truck | Frogmo |
 |---|---|---|---|---|---|---|
-| Sunday | 70% | 20% | 5% | 0% | 0% | 5% |
+| Sunday | 90% | 5% | 0% | 0% | 0% | 5% |
 | Mon–Wed | 43% | 14% | 14% | 7% | 14% | 7% |
 | Thursday | 40% | 13% | 20% | 7% | 13% | 7% |
 | Friday | 33% | 20% | 20% | 13% | 7% | 7% |
@@ -179,11 +219,11 @@ Note: curb cuts and curb extensions are bought **per crossing (both ends)**, not
 
 About 190–230 vehicles per day, of which 40–60 turn onto Main St from the side streets.
 
-**Money:** start with $15,000. Payout when the goal is met: $10,000 + $2,000 × day number (Sunday = 0) + $250 per frog saved. The whole shop costs far more than a week's earnings, so the player must choose.
+**Money:** start with $20,000. Payout when the goal is met: $10,000 + $2,000 × day number (Sunday = 0) + $250 per frog saved. The whole shop costs more than a week's earnings, so the player must choose.
 
 ### The morning paper (*The Lily Pad Ledger*)
 
-- **Front page:** a headline about yesterday, a subhead, and three columns. *Traffic* gives the main cause of death, the worst spot, jaywalking, double parking, red-light runners and wheelchairs in traffic. *City Hall* gives reactions to what was built, politics and the budget. *Today* gives the event, the frog forecast and sunset. Today's goal sits at the bottom.
+- **Front page:** a headline about yesterday, a subhead, and three columns. *Traffic* gives the main cause of death, the worst spot, double parking, red-light runners and wheelchairs bumping off curbs. *City Hall* gives reactions to what was built (including speed-camera tickets), politics and the budget. *Today* gives the event, where its frogs will cross, the frog forecast and sunset. Today's goal sits at the bottom.
 - **Obituaries:** every frog that died, four per page, with name, age, errand, location, time, a personal detail, and boxed cause and fix.
 - Sunday's edition introduces the broken street ("City Hires New City Manager").
 
@@ -201,16 +241,18 @@ src/
   sim/                    The simulation: pure TypeScript, no drawing, seeded and repeatable
     world.ts              Frogs, cars, turning cars, signals, sightlines, collisions, causes of death
     street.ts             What has been built, where each item can go, and the build rules
-    geometry.ts           Street layout: lanes, crossings, corners, poles, humps, loading zones, driveways, places
+    geometry.ts           Street layout: lanes, crosswalks, corners, poles, humps, cameras, loading zones, places
     content.ts            Types and loaders for the JSON data
     rng.ts                Seeded random number generator (mulberry32)
   data/                   Tuning numbers (edit these first)
-    days.json             Frog counts, goals, traffic level, driver mix, events per day
+    days.json             Frog counts, goals, traffic level, driver mix, events (with crossing hints) per day
     frogTypes.json        Speed, patience, attention, visibility, ages, obituary details per frog type
     driverTypes.json      Speed over limit, reaction time, yielding, phone use per driver type
     improvements.json     Names, costs, help text for the shop
 scripts/
-  simulate.ts             Headless tuning: average deaths for different street builds
+  simulate.ts             Headless tuning: deaths, zero-death rate and cost for named street builds
+  campaign.ts             Plays whole weeks with a buying plan, the real budget, goals and payouts
+  deaths.ts               Lists every death in a build with its circumstances (signal phase, vehicle, wait)
   drivers.ts              Per-day report: driver mix, vehicle counts, deaths and causes
 ```
 
@@ -218,11 +260,15 @@ Commands:
 
 ```
 npm install
-npm run dev                  # play locally at http://localhost:5173
-npm run build                # static site in dist/
-npm run sim                  # e.g. RUNS=10 DAYS=0,3,6 npm run sim
-npx tsx scripts/drivers.ts   # driver mix and difficulty per day
+npm run dev                                   # play locally at http://localhost:5173
+npm run build                                 # static site in dist/
+npm run sim                                   # e.g. RUNS=10 DAYS=0,3,6 ONLY=core npm run sim
+RUNS=12 npx tsx scripts/campaign.ts           # whole weeks; PLAN=core or PLAN=cheapFirst
+BUILD=core DAY=6 RUNS=3 npx tsx scripts/deaths.ts
+npx tsx scripts/drivers.ts                    # driver mix and difficulty per day
 ```
+
+The scripts need a recent Node (tested with Node 24).
 
 `vite.config.ts` uses `base: './'`, so the built site works at any URL path. In the browser console, `window.nfdos` exposes the Phaser game for debugging.
 
@@ -230,29 +276,49 @@ npx tsx scripts/drivers.ts   # driver mix and difficulty per day
 
 ## 6. Tuning findings
 
-Averages over several simulated days, as of v0.3:
+As of v0.4. Averages over 10 simulated days unless noted. "Core" is the road diet, curb extensions and curb cuts at all six crosswalks, a 25 mph limit and both speed cameras.
 
-| Situation | Deaths | Goal |
+**Deaths per day by street:**
+
+| Day (goal) | Untouched | Cheap fixes ($60K: 25 mph, daylighting, lights) | Road diet only ($40K) | Core ($140K) |
+|---|---|---|---|---|
+| Sunday (10) | 7.6 | 2.7 | 4.1 | 0.1 |
+| Monday (10) | 10.5 | 3.9 | 4.5 | 0.1 |
+| Tuesday (9) | 10.6 | 4.5 | 3.1 | 0.1 |
+| Wednesday (8) | 9.6 | 6.3 | 5.6 | 0.4 |
+| Thursday (5) | 8.5 | 4.7 | 3.5 | 0.2 |
+| Friday (3) | 10.5 | 7.7 | 3.8 | 0.2 |
+| Saturday (0) | 8.9 | 4.8 | 4.2 | 0.1 |
+
+**Win conditions for Saturday** (30 simulated Saturdays each):
+
+| Street by Saturday morning | Cost | Perfect Saturdays |
 |---|---|---|
-| Sunday, untouched street | ~15 | 16 |
-| Sunday, cheap fixes | ~12 | 16 |
-| Monday, untouched street | ~19–20 | 18 |
-| Monday, a typical first purchase | ~14–18 | 18 |
-| Tuesday, untouched (farmers market) | ~27, about 11 from wheelchairs/strollers with no curb cuts | 16 |
-| Tuesday with 4 curb cuts | ~16 | 16 |
+| Core | $140K | 25 of 30 (83%) |
+| Core + signals at Center St and East Ave | $180K | 27 of 30 (90%) |
+| Everything except beacons and yield signs | $290K | 28 of 30 (93%) |
+
+**Whole weeks** (12 simulated weeks per buying plan, real budget and goals, current prices):
+
+| Plan | Reached Saturday | Perfect Saturday |
+|---|---|---|
+| Core items first, prepared for each day's event | 12 of 12 | 8 of 12 |
+| Cheap fixes first, then core | 11 of 12 | 9 of 12 |
 
 Observations:
-- **Sunday to Monday is the biggest difficulty step:** trucks, aggressive drivers, more distracted drivers and about 37% more traffic all arrive at once. "Hidden" deaths go from about 3 to about 7. A smoother ramp was proposed but not yet decided.
-- **Painting mid-block crossings on 4 lanes can raise deaths:** more frogs use them and the multiple-threat crash hits harder. This matches real-world findings but may feel unfair without explanation. The road diet or refuge islands fix it.
-- **A perfect Saturday is very hard.** In v0.2 testing, a strong but affordable build averaged about 4 Saturday deaths, and even building everything everywhere reached zero only about one Saturday in three. The remaining deaths are mostly turning drivers and drivers on phones. Whether a perfect Saturday should be rare or reliably reachable is the main open design question.
-- The simulation costs about 0.1–0.8 ms per step, depending on the day.
+- **Monday to Wednesday is now the tightest part of the week.** Most missed goals happen there, before the player can afford the road diet. Thursday onward is easy once core is built.
+- **A perfect Saturday depends on the core build being finished.** Campaigns that missed it were still a few items short.
+- **Curb extensions are the strongest single item.** The road diet plus curb extensions alone gets close to core.
+- **Speed cameras add little once core is built:** removing them costs about one perfect Saturday in 30. Their value earlier in the week, before the road diet, has not been measured yet.
+- **Remaining Saturday deaths** are mostly turning drivers and drivers on phones.
+- The simulation costs about 0.2–0.3 ms per step (about 1–1.5 s to simulate a Saturday headless).
 
 ---
 
 ## 7. Deployment
 
 - **Hosting:** GitHub Pages via GitHub Actions. The workflow at `.github/workflows/deploy.yml` checks out the code, installs with `npm ci`, runs `npm run build` and deploys `dist/`. It follows Vite's official static-deploy example. In the repository, go to Settings → Pages and set the source to **GitHub Actions**.
-- **`.gitignore`** should contain `node_modules/` and `dist/`. Keep `package-lock.json` in the repository, because `npm ci` needs it.
+- **`.gitignore`** contains `node_modules/`, `dist/` and `.idea/`. Keep `package-lock.json` in the repository, because `npm ci` needs it.
 - Other options considered: itch.io for a public game page (upload a zip of `dist/` with `index.html` at the top level, set to 16:9 such as 960×540, with fullscreen and mobile-friendly on), Netlify, Cloudflare Pages, Vercel.
 - A private copy is also published as a Claude artifact for quick sharing with testers.
 
@@ -261,17 +327,16 @@ Observations:
 ## 8. Open questions and next steps
 
 **Open design questions**
-- Should a perfect Saturday be rare or reliably reachable? This decides how much to tune down turning and distracted-driver deaths.
-- Smooth the Sunday → Monday jump? A proposed ramp: trucks 0% → 5% → 8% → 10%, traffic 0.8× → 0.9× → 1.0×.
-- Cut Sunday speeders from 20% to about 10%? Speeders are the biggest lever left for a gentler Sunday.
-- Should the paper explain the mid-block paint paradox so it doesn't feel unfair?
+- **Crosswalk paint has nothing left to paint**, because all six crosswalks start painted. Options: start them faded so fresh high-visibility paint is an upgrade, or remove the item.
+- Should there be more mechanics for turning drivers and drivers on phones? They cause most of the deaths that remain on a well-built street. Speed cameras were the first such mechanic.
+- Is Monday to Wednesday too tight? Most missed goals happen there.
 
 **Known gaps**
-- Cars don't turn left from Main St onto the side streets, so the center turn lane after a road diet goes unused.
+- v0.4 has been balanced headless only; it has not yet been played in a browser. Check the left turns, the center turn lane, the speed-camera drawings and the curb-less crossings visually.
 - No real art or music yet: gray-box shapes, a pixel font and placeholder sound effects.
 - No mid-week saving: closing the tab loses the run.
 - Not yet tested on a real phone.
-- The original plan doc is out of date on terminology, the sidewalk item, the payout and the item count.
+- The original plan doc is out of date (see the note under Version history).
 
 **Roadmap from the plan (remaining phases)**
 - **Phase 4 — Look and sound:** pixel art and a fixed palette, chiptune tracks (BeepBox or Furnace) and sound effects (jsfxr), phone layout polish, mid-week saving.
