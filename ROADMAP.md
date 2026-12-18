@@ -131,6 +131,43 @@ Design changes to support the balance:
 
 New tuning scripts: `scripts/campaign.ts` plays whole weeks with a buying plan and the real budget; `scripts/deaths.ts` lists every death with its circumstances; `scripts/simulate.ts` now shows each build's cost and zero-death rate.
 
+### v0.5 — Traffic flow: cars and frogs stop getting stuck (owner request)
+
+Playtesting showed frogs stuck for long periods because backed-up cars could not move and blocked the crosswalks. On the road-diet street, cars sat still for up to 2½ minutes, and frogs waited up to 2½ minutes at the curb. The cause was a set of deadlocks: cars waited for frogs that were waiting for those same cars.
+
+- **Taking turns.** Once a car (or turning car) has waited 3 s for frogs, frogs still on the curb let it go first, unless a frog has itself waited 25 s. Once a car has waited 8 s, every waiting frog lets it through. Cars and frogs share one rule, so they always agree. Only at crossings without a signal.
+- **Frogs at the curb edge.** A frog waiting on a curb extension stands at the edge of the lane, so cars stop for it. Exceptions:
+  - the take-turns rule above;
+  - a frog waiting for the walk light, while the car has the green;
+  - a car that is already over the frog's crossing line, which clears the crosswalk instead of stopping in it.
+- **Waved across.** A car stopped just short of a frog's line, waiting for frogs, lets the frog cross in front of it.
+- **Keep the crosswalk clear.** A car doesn't enter a crosswalk unless there is room for the whole car past it, so queues don't stop on top of crosswalks.
+- **A limit on cars per block.** Main St is split into blocks at the side streets. Each lane of a block holds at most one car per 40 px (about 32 ft): 4 cars in a middle block, 5 in an end block including the off-screen approach. Cars enter Main St, from either end or out of a side street, only while the block has room. Traffic is metered at the edges instead of jamming in the middle.
+- **Side-street queues are capped** at 3 waiting cars per approach. This also fixes cars stacking on top of each other at the side-street entrance.
+- **Side-street mouths.** A stopped turning car no longer holds up frogs walking along the sidewalk, unless it is right in the way or has already waited for frogs.
+
+Safety fixes made alongside, because more flow put frogs in front of more moving cars:
+- **Queues about to move.** Frogs trust a stopped car only when it is held by them, a red light or a full crosswalk, or when the car ahead of it isn't moving. They no longer step in front of a queue that is starting to roll. On the walk signal they also wait for a car caught past the stop line whose queue is pulling away.
+- **Waiting turning cars.** Frogs now look for a waiting turning car anywhere on their side street before stepping out.
+- **Instant reaction when creeping.** Drivers creeping along in traffic (under about 10 mph) react instantly to a frog within 30 px.
+- **No stepping in front of a close car.** Even a frog that has given up waiting won't step in front of a car that will arrive within about a second.
+
+Diagnostics:
+- Every car now records why it is going the speed it is (for example "red light", "following" or "yielding to a waiting frog").
+- `scripts/traffic.ts` reports car stop times and their causes, frog curb waits and what blocked them, and side-street-mouth holds.
+
+**Results, Saturday, core build (3 simulated days):**
+
+| | Before | After |
+|---|---|---|
+| Car stops, slowest 10% | 121 s | 14 s |
+| Longest car stop | 168 s | about 100 s |
+| Frog curb waits, slowest 10% | 66 s | 59 s |
+| Longest frog curb wait | 150 s | 122 s |
+| Cars per day | 42 | 55 |
+
+On Monday the longest car stop fell from 141 s to 51 s and the longest frog wait from 137 s to 100 s.
+
 ---
 
 ## 4. How the game works now
@@ -163,7 +200,10 @@ Notable behaviors:
 - **Multiple-threat crash:** on 4 lanes, a car stopped for a frog hides it from the car in the next lane. The road diet fixes this.
 - **Turning traffic:** side-street cars turn left and right onto Main St; Main St cars turn right, and left (about 10% of inner-lane cars, or of all cars after a road diet), onto the side streets. Turning drivers predict where moving frogs will be, but they notice frogs less reliably than cars, and drivers on phones can miss them entirely.
 - **Signals** cycle Main St green, yellow, all-red, an optional 3-second leading pedestrian interval, then side-street green with the walk signal. Main St green lasts 26 s, or 12 s once a frog has pushed the walk button.
-- **Crossing against the light:** after their patience runs out, frogs at a signal may cross against it, but only in a clearly safe gap. At unsignaled crossings a frog that has waited 20 s goes regardless.
+- **Crossing against the light:** after their patience runs out, frogs at a signal may cross against it, but only in a clearly safe gap. At unsignaled crossings a frog that has waited 20 s goes regardless, though never in front of a car less than about a second away.
+- **Taking turns at unsignaled crossings:** a car that has waited 3 s for frogs goes before frogs still on the curb (8 s: before every waiting frog). Frogs that have waited 25 s get priority back.
+- **Traffic metering:** each lane of each block of Main St holds at most 4–5 cars. Cars enter only when there is room, and side-street queues are capped at 3. Cars don't stop inside a crosswalk: they wait for room past it, and a car already over a frog's line clears it.
+- **Queues:** frogs don't step in front of a stopped car whose queue is starting to move. Drivers creeping in traffic react instantly to a frog right in front of them.
 - **No curb cuts:** wheelchairs and strollers cross at about half speed and get stuck at the far curb, but they misjudge gaps as if they could cross at full speed.
 - Red-light running is decided once per car per signal (distracted 6%, aggressive 4%, others 1%, Frogmo never).
 - Bumps under about 4 mph, or a frog walking into the side of a slow car, count as close calls, not deaths. A driver who hits a frog stops for 4 seconds, and one crash kills at most 2 frogs.
@@ -254,6 +294,7 @@ scripts/
   campaign.ts             Plays whole weeks with a buying plan, the real budget, goals and payouts
   deaths.ts               Lists every death in a build with its circumstances (signal phase, vehicle, wait)
   drivers.ts              Per-day report: driver mix, vehicle counts, deaths and causes
+  traffic.ts              Traffic flow: car stop times and causes, frog curb waits and what blocked them
 ```
 
 Commands:
@@ -266,6 +307,7 @@ npm run sim                                   # e.g. RUNS=10 DAYS=0,3,6 ONLY=cor
 RUNS=12 npx tsx scripts/campaign.ts           # whole weeks; PLAN=core or PLAN=cheapFirst
 BUILD=core DAY=6 RUNS=3 npx tsx scripts/deaths.ts
 npx tsx scripts/drivers.ts                    # driver mix and difficulty per day
+BUILD=core DAYS=1,6 RUNS=3 npx tsx scripts/traffic.ts   # traffic flow and frog waits
 ```
 
 The scripts need a recent Node (tested with Node 24).
@@ -276,37 +318,39 @@ The scripts need a recent Node (tested with Node 24).
 
 ## 6. Tuning findings
 
-As of v0.4. Averages over 10 simulated days unless noted. "Core" is the road diet, curb extensions and curb cuts at all six crosswalks, a 25 mph limit and both speed cameras.
+As of v0.5. Averages over 10 simulated days unless noted. "Core" is the road diet, curb extensions and curb cuts at all six crosswalks, a 25 mph limit and both speed cameras.
 
 **Deaths per day by street:**
 
 | Day (goal) | Untouched | Cheap fixes ($60K: 25 mph, daylighting, lights) | Road diet only ($40K) | Core ($140K) |
 |---|---|---|---|---|
-| Sunday (10) | 7.6 | 2.7 | 4.1 | 0.1 |
-| Monday (10) | 10.5 | 3.9 | 4.5 | 0.1 |
-| Tuesday (9) | 10.6 | 4.5 | 3.1 | 0.1 |
-| Wednesday (8) | 9.6 | 6.3 | 5.6 | 0.4 |
-| Thursday (5) | 8.5 | 4.7 | 3.5 | 0.2 |
-| Friday (3) | 10.5 | 7.7 | 3.8 | 0.2 |
-| Saturday (0) | 8.9 | 4.8 | 4.2 | 0.1 |
+| Sunday (10) | 7.9 | 2.5 | 2.8 | 0.4 |
+| Monday (10) | 7.3 | 2.7 | 1.8 | 0.4 |
+| Tuesday (9) | 7.5 | 1.6 | 3.2 | 0.8 |
+| Wednesday (8) | 5.9 | 2.5 | 2.4 | 0.6 |
+| Thursday (5) | 4.7 | 2.5 | 3.1 | 0.7 |
+| Friday (3) | 6.7 | 3.3 | 2.8 | 0.4 |
+| Saturday (0) | 7.6 | 3.1 | 4.6 | 0.1 |
 
 **Win conditions for Saturday** (30 simulated Saturdays each):
 
 | Street by Saturday morning | Cost | Perfect Saturdays |
 |---|---|---|
 | Core | $140K | 25 of 30 (83%) |
-| Core + signals at Center St and East Ave | $180K | 27 of 30 (90%) |
-| Everything except beacons and yield signs | $290K | 28 of 30 (93%) |
+| Core + signals at Center St and East Ave | $180K | 20 of 30 (67%) |
+| Everything except beacons and yield signs | $290K | 19 of 30 (63%) |
 
-**Whole weeks** (12 simulated weeks per buying plan, real budget and goals, current prices):
+**Whole weeks** (10 simulated weeks per buying plan, real budget and goals, current prices):
 
 | Plan | Reached Saturday | Perfect Saturday |
 |---|---|---|
-| Core items first, prepared for each day's event | 12 of 12 | 8 of 12 |
-| Cheap fixes first, then core | 11 of 12 | 9 of 12 |
+| Core items first, prepared for each day's event | 10 of 10 | 5 of 10 |
+| Cheap fixes first, then core | 10 of 10 | 7 of 10 |
 
 Observations:
-- **Monday to Wednesday is now the tightest part of the week.** Most missed goals happen there, before the player can afford the road diet. Thursday onward is easy once core is built.
+- **v0.5 made the untouched and cheap streets safer** (the untouched street went from about 9–10 deaths a day to 6–8). With smoother traffic, Monday to Wednesday is no longer tight: only 1 of 20 simulated weeks missed a goal before Saturday.
+- **The campaign's perfect-Saturday rate fell** (8 of 12 → 5 of 10 with the core plan), even though a finished core build still scores 25 of 30. The campaign often arrives on Saturday with a different set of items than the plain core build.
+- **Signals and "everything" now do worse on Saturday than core alone** (20 and 19 of 30, against 25). Their remaining deaths are turning drivers and red-light runners at the signals.
 - **A perfect Saturday depends on the core build being finished.** Campaigns that missed it were still a few items short.
 - **Curb extensions are the strongest single item.** The road diet plus curb extensions alone gets close to core.
 - **Speed cameras add little once core is built:** removing them costs about one perfect Saturday in 30. Their value earlier in the week, before the road diet, has not been measured yet.
@@ -329,10 +373,11 @@ Observations:
 **Open design questions**
 - **Crosswalk paint has nothing left to paint**, because all six crosswalks start painted. Options: start them faded so fresh high-visibility paint is an upgrade, or remove the item.
 - Should there be more mechanics for turning drivers and drivers on phones? They cause most of the deaths that remain on a well-built street. Speed cameras were the first such mechanic.
-- Is Monday to Wednesday too tight? Most missed goals happen there.
+- Weekdays got easier in v0.5 (see section 6). Should the weekday goals be tightened again?
+- Why do signals now score worse than core alone on Saturday? Worth a look before tuning goals.
 
 **Known gaps**
-- v0.4 has been balanced headless only; it has not yet been played in a browser. Check the left turns, the center turn lane, the speed-camera drawings and the curb-less crossings visually.
+- v0.4 and v0.5 have been balanced headless only; they have not yet been played in a browser. Check the left turns, the center turn lane, the speed-camera drawings and the curb-less crossings visually.
 - No real art or music yet: gray-box shapes, a pixel font and placeholder sound effects.
 - No mid-week saving: closing the tab loses the run.
 - Not yet tested on a real phone.

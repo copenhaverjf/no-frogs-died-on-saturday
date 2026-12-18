@@ -47,9 +47,22 @@ const DAY_SIGHT = 360;
 const NIGHT_LIT_SIGHT = 300;
 const HEADLIGHT_SIGHT = 85;
 const MAX_WAIT = 20;
+const COURTESY_WAIT = 3; // after a car has waited this long for frogs, frogs not yet in its way let it go
+const FROG_PRIORITY_WAIT = 25; // ...unless the frog has itself waited this long
+/** Why a stopped car is stopped, when a frog can trust it to stay put. */
+const STAYS_STOPPED = new Set(['yielding to a waiting frog', 'frog in the road ahead', 'red light', 'keeping the crosswalk clear', 'delivering', 'stopped after a crash']);
+const LONG_CAR_WAIT = 8; // a car that has waited this long for frogs goes next, however long the frogs have waited
 const MAX_GREEN = 26; // Main St green when nobody is waiting to cross
 const MIN_GREEN = 12; // Main St green once a frog pushes the walk button
 const OFFSCREEN = 160; // cars exist this far past the screen edge so frogs can see them coming
+/**
+ * Main St is split into blocks at the side streets. Each lane of a block holds at most one car per CAR_SPACING px,
+ * enough room for every car to keep moving at a sensible speed. Cars are only let onto a block (from the ends of
+ * Main St or out of a side street) while it has room, so traffic is metered at the edges instead of jamming inside.
+ */
+const BLOCK_EDGES = [-Infinity, 60, 240, 420, Infinity]; // side-street centers
+const CAR_SPACING = 40; // px per car (~32 ft: a car length plus about a second of headway at 15–20 mph)
+const MAX_SIDE_QUEUE = 3; // cars waiting on one side-street approach before more stop arriving
 const SIDE_SPEED = mphToPx(20);
 const TURN_SPEED = mphToPx(12);
 const HUMP_SPEED = mphToPx(15);
@@ -123,6 +136,7 @@ export interface Frog {
   dwellUntil: number;
   waitTime: number;
   mouthWait: number;
+  held: boolean; // standing at a side-street mouth, letting a car go
   nextCheck: number;
   startedOnWalk: boolean;
   startedInLead: boolean;
@@ -157,6 +171,8 @@ export interface Car {
   atRed: boolean;
   ranRedUntil: number;
   crashUntil: number; // stopped after hitting a frog
+  holdReason: string; // which rule set this car's speed last step (for diagnostics and the follow card)
+  frogWait: number; // seconds stopped because of frogs
   turnStreet: string | null; // will turn into this side street
   turnDir: 'L' | 'R';
   inTurnLane: boolean; // waiting in the center turn lane (road diet only)
@@ -192,6 +208,7 @@ export interface Turner {
   notice: number;
   closeCalls: Set<number>;
   crashUntil: number;
+  frogWait: number; // seconds stopped because of frogs in the way
   gone: boolean;
 }
 
@@ -374,6 +391,7 @@ export class World {
       dwellUntil: Infinity,
       waitTime: 0,
       mouthWait: 0,
+      held: false,
       nextCheck: 0,
       startedOnWalk: false,
       startedInLead: false,
@@ -488,6 +506,7 @@ export class World {
       const patient = f.mouthWait < f.type.signalPatience;
       const hold = () => {
         f.mouthWait += TICK;
+        f.held = true;
         return true;
       };
       const sig = this.signals.find((q) => q.id === s.id);
@@ -500,8 +519,15 @@ export class World {
         }
       }
       for (const t of this.turners) {
-        if (t.gone || t.street !== s.id || (t.speed < 2 && !t.go)) continue;
+        if (t.gone || t.street !== s.id) continue;
         if ((t.y < Y.center) !== (side === 'N')) continue;
+        // A stopped car is waiting for frogs (or for traffic): walk on, unless it is sitting right in the way,
+        // or it has waited a while for frogs, in which case let it go first.
+        if (t.speed < 2 && !t.go) {
+          if (Math.abs(t.x - nx) < 8 && Math.abs(t.y - f.y) < 8) return hold();
+          if (t.frogWait > COURTESY_WAIT && f.mouthWait < FROG_PRIORITY_WAIT / 2 && Math.hypot(t.x - f.x, t.y - f.y) < 40) return hold();
+          continue;
+        }
         if (Math.hypot(t.x - f.x, t.y - f.y) < (patient ? 40 : 18)) return hold();
       }
     }
@@ -525,6 +551,7 @@ export class World {
     f.lit = this.isLit(f.x, f.y);
 
     if (f.state === 'walk') {
+      f.held = false;
       const offCurb = f.y > Y.nCurb && f.y < Y.sCurb;
       let move = f.type.speed * (f.noRamp && offCurb ? 0.25 : 1) * dt; // hauling back up a curb with no ramp
       while (move > 0 && f.path.length) {
@@ -632,6 +659,18 @@ export class World {
         if (!t.gone && t.street === f.crossing!.street && (t.go || t.exit) && t.speed > 2 && Math.hypot(t.x - f.x, t.y - f.y) < 40) return false;
       }
     }
+    // Take turns: a car that has already waited for frogs gets to go before a new frog steps out.
+    if (!onWalk && !f.crossing!.signal) {
+      for (const c of this.cars) {
+        if (c.gone || c.offLane || !lanes.includes(c.lane) || !this.takingTurn(c, f)) continue;
+        const along = (x - c.x) * c.lane.dir;
+        if (along > -c.len && along < 40) return false;
+      }
+      for (const t of this.turners) {
+        if (t.gone || t.street !== f.crossing!.street || !this.takingTurn(t, f)) continue;
+        if (Math.abs(t.x - x) < 40) return false;
+      }
+    }
     for (let i = 0; i < lanes.length; i++) {
       const lane = lanes[i];
       if (!careful && i >= 2) break; // a distracted frog only checks the near side
@@ -642,19 +681,53 @@ export class World {
         const along = (x - c.x) * lane.dir;
         const rearAlong = (x - (c.x - lane.dir * c.len)) * lane.dir;
         if (rearAlong < -4) continue;
-        if (along < 4 && rearAlong > -4) return false; // a car is in the crosswalk: wait for it to clear
+        if (along < 4 && rearAlong > -4) {
+          // A car stopped just short of the frog's line, waiting for frogs, is waving it across.
+          if (along > 0 && c.speed < 0.5 && c.frogWait > 0.5) continue;
+          return false; // a car is in the crosswalk: wait for it to clear
+        }
         if (along > 340) continue;
         if (onWalk) {
           if (c.speed > 8 && along / c.speed < tClear * 0.5) return false; // obvious red-light runner
+          if (along < 30 && c.speed < 3 && this.queueMoving(c)) return false; // caught past the stop line, about to pull away
           continue;
         }
         if (this.blocked(f.x, f.y, c.x, lane.cy, c.id, true)) continue; // can't see past a nearer car
-        if (c.speed < 3 && (c.yieldTo === f.id || along > 10)) continue; // stopped for me
+        if (c.speed < 3) {
+          // Stopped for me (or held by a red light or a full crosswalk) — but a car creeping along in a queue is about to go.
+          if (c.yieldTo === f.id) continue;
+          if (along > 10 && (STAYS_STOPPED.has(c.holdReason) || !this.queueMoving(c))) continue;
+          if (along < 40) return false;
+          continue;
+        }
+        if (along < c.speed * 1.2 + 12) return false; // right on top of me: even a frog in a hurry waits for this one
         const perceived = FROG_ASSUMED_SPEED * (1 + night * 0.25) * this.rng.range(0.85, 1.15);
         if (along / perceived < tClear + margin) return false;
       }
     }
     return true;
+  }
+
+  /** Can one more car fit in this lane on the block containing x? */
+  private blockHasRoom(lane: Lane, x: number): boolean {
+    const i = BLOCK_EDGES.findIndex((e, k) => x >= e && x < BLOCK_EDGES[k + 1]);
+    const lo = Math.max(BLOCK_EDGES[i], -OFFSCREEN);
+    const hi = Math.min(BLOCK_EDGES[i + 1], W + OFFSCREEN);
+    const cap = Math.max(2, Math.floor((hi - lo) / CAR_SPACING));
+    let n = 0;
+    for (const c of this.cars) if (!c.gone && !c.offLane && c.lane === lane && c.x >= lo && c.x < hi) n++;
+    for (const t of this.turners) if (!t.gone && !t.exit && t.go && t.targetLane === lane && t.x >= lo && t.x < hi) n++; // pulling onto Main
+    return n < cap;
+  }
+
+  /** Is the car just ahead of this (stopped) car pulling away? */
+  private queueMoving(c: Car): boolean {
+    for (const o of this.cars) {
+      if (o === c || o.gone || o.lane !== c.lane || o.inTurnLane !== c.inTurnLane) continue;
+      const ahead = (o.x - c.x) * c.lane.dir;
+      if (ahead > 0 && ahead < o.len + 30 && o.speed > 2) return true;
+    }
+    return false;
   }
 
   isLit(x: number, y: number): boolean {
@@ -735,6 +808,8 @@ export class World {
       atRed: false,
       ranRedUntil: 0,
       crashUntil: 0,
+      holdReason: '',
+      frogWait: 0,
       turnStreet: null,
       turnDir: 'R',
       inTurnLane: false,
@@ -760,6 +835,7 @@ export class World {
         }
       }
       if (tail && tailGap < 30) continue;
+      if (!this.blockHasRoom(lane, entryX)) continue;
       let type = this.rng.weighted(DRIVER_TYPES, (d) => this.day.mix[d.id] ?? 0);
       if (type.id === 'truck' && !lane.curb) type = DRIVER_TYPES[0];
       const car = this.newCar(type, lane, entryX, 0);
@@ -785,7 +861,8 @@ export class World {
     for (const s of SIDE_STREETS) {
       for (const from of ['N', 'S'] as const) {
         if (!this.rng.chance(0.045 * this.day.traffic * dt)) continue;
-        const queued = this.turners.some((t) => !t.gone && t.street === s.id && t.from === from && t.s < 16);
+        const approach = this.turners.filter((t) => !t.gone && t.street === s.id && t.from === from && !t.go);
+        const queued = approach.length >= MAX_SIDE_QUEUE || approach.some((t) => t.s < 20);
         if (!queued) this.spawnTurner(s.id, from, this.rng.chance(0.5) ? 'L' : 'R');
       }
     }
@@ -871,12 +948,21 @@ export class World {
       c.eyesTimer = c.eyesDown ? this.rng.range(1, 2.5) : this.rng.range(1.5, 4);
     }
 
-    let target = Math.min(this.desiredSpeed(c, c.x), this.humpCap(c.x, dir, c.len));
-    if (this.t < c.crashUntil) target = 0;
+    let target = this.desiredSpeed(c, c.x);
+    let why = 'cruising';
+    /** Lower the target speed, remembering which rule is holding the car back. */
+    const cap = (v: number, reason: string) => {
+      if (v < target) {
+        target = v;
+        why = reason;
+      }
+    };
+    cap(this.humpCap(c.x, dir, c.len), 'speed hump');
+    if (this.t < c.crashUntil) cap(0, 'stopped after a crash');
 
     // Delivery trucks stop mid-block: in a loading zone if there is one, else double-parked in the lane.
     if (c.parked) {
-      target = 0;
+      cap(0, 'delivering');
       if (this.t >= c.parkedUntil) {
         if (c.offLane) {
           const clear = this.cars.every((o) => o === c || o.gone || o.lane !== lane || o.offLane || Math.abs(o.x - c.x) > 40);
@@ -895,13 +981,13 @@ export class World {
       if (d < 0.5) {
         c.parked = true;
         c.parkedUntil = this.t + this.rng.range(15, 30);
-        target = 0;
+        cap(0, 'delivering');
         const side = dir < 0 ? 'N' : 'S';
         const zone = BLOCK_SIDES.find((b) => b.side === side && this.street.loading.includes(b.id) && c.x > b.x0 - 10 && c.x < b.x1 + 10);
         if (zone) c.offLane = true;
         else this.stats.doubleParked++;
       } else {
-        target = Math.min(target, Math.sqrt(2 * COMFORT_BRAKE * d));
+        cap(Math.sqrt(2 * COMFORT_BRAKE * d), 'pulling over to deliver');
       }
     }
 
@@ -913,7 +999,7 @@ export class World {
       if (d < -4) c.turnStreet = null; // missed it
       else {
         const vt = this.turnSpeedAt(c.turnStreet);
-        target = Math.min(target, Math.sqrt(vt * vt + 2 * COMFORT_BRAKE * Math.max(0, d)));
+        cap(Math.sqrt(vt * vt + 2 * COMFORT_BRAKE * Math.max(0, d)), 'slowing to turn right');
         if (d <= 0.5) {
           this.convertToExit(c, cx);
           return;
@@ -931,7 +1017,7 @@ export class World {
         if (this.street.roadDiet && d < 110) c.inTurnLane = true;
         const vt = this.turnSpeedAt(c.turnStreet) * 0.85;
         const gap = d < 60 && this.leftTurnGap(c, cx);
-        target = Math.min(target, gap ? Math.sqrt(vt * vt + 2 * COMFORT_BRAKE * Math.max(0, d)) : Math.sqrt(2 * COMFORT_BRAKE * Math.max(0, d - 0.5)));
+        cap(gap ? Math.sqrt(vt * vt + 2 * COMFORT_BRAKE * Math.max(0, d)) : Math.sqrt(2 * COMFORT_BRAKE * Math.max(0, d - 0.5)), gap ? 'turning left' : 'waiting to turn left');
         if (d <= 0.5 && gap) {
           this.convertToExit(c, cx);
           return;
@@ -955,7 +1041,7 @@ export class World {
       const v = c.speed;
       if (light === 'Y' && (c.type.id === 'aggressive' || d < (v * v) / (2 * COMFORT_BRAKE * 1.4))) continue;
       if (light === 'R' && d < (v * v) / (2 * BRAKE) - 2) continue; // too late to stop: runs it
-      target = Math.min(target, Math.sqrt(2 * BRAKE * Math.max(0, d - 1)));
+      cap(Math.sqrt(2 * BRAKE * Math.max(0, d - 1)), 'red light');
       if (d < 30) c.atRed = true;
     }
 
@@ -975,23 +1061,21 @@ export class World {
     for (const t of this.turners) {
       if (t.gone || !t.go || Math.abs(t.y - c.displayY) > 8) continue;
       const g = (t.x - dir * 5 - c.x) * dir;
-      if (g > -2 && g < 60 && g < gap) target = Math.min(target, Math.sqrt(2 * BRAKE * Math.max(0, g - 5)) * 0.8);
+      if (g > -2 && g < 60 && g < gap) cap(Math.sqrt(2 * BRAKE * Math.max(0, g - 5)) * 0.8, 'turning car ahead');
     }
-    if (leader && !c.offLane && leader.speed < 4) {
-      // Don't creep into a crosswalk you can't get all the way across.
+    if (leader && !c.offLane && leader.speed < c.speed + 10) {
+      // Don't enter a crosswalk unless there is room for the whole car past it: a queue must not stop on top of it.
       const leaderRear = leader.x - dir * leader.len;
       for (const k of this.crossings) {
-        const near = (k.x - 6 - dir * 0 - c.x) * dir; // distance to the crosswalk's near edge (approx)
-        const nearEdge = k.x - dir * 6;
-        const farEdge = k.x + dir * 6;
-        const d = (nearEdge - c.x) * dir;
-        if (d < -1 || d > 80 || near > 100) continue;
-        if ((leaderRear - farEdge) * dir < c.len + 3) target = Math.min(target, Math.sqrt(2 * BRAKE * Math.max(0, d - 1)));
+        const d = (k.x - dir * 6 - c.x) * dir; // distance to the crosswalk's near edge
+        if (d < 0 || d > 80) continue;
+        const room = (leaderRear - (k.x + dir * 6)) * dir; // space past the far edge
+        if (room < c.len + 3) cap(Math.sqrt(2 * BRAKE * Math.max(0, d - 1)), 'keeping the crosswalk clear');
       }
     }
     if (leader && !c.offLane) {
       const safe = Math.max(0, gap - 5);
-      target = Math.min(target, Math.sqrt(2 * BRAKE * safe) * 0.8, safe / 0.9 + leader.speed * 0.5);
+      cap(Math.min(Math.sqrt(2 * BRAKE * safe) * 0.8, safe / 0.9 + leader.speed * 0.5), 'following');
       if (leader.speed < 2 && gap < 30 && !leader.atRed) {
         c.stoppedFor += dt;
         const pushy = c.type.id === 'aggressive' || c.type.id === 'speeder';
@@ -1028,7 +1112,10 @@ export class World {
           tExit = (f.y - (band.y0 - 3)) / sp;
         }
         kind = 'cross';
-      } else if (inBand) {
+      } else if (inBand && !this.takingTurn(c, f) && !(f.state === 'wait' && (f.crossing!.signal || along <= 0))) {
+        // At the very edge of the lane (waiting on a curb extension, or hauling a wheelchair back up a curb).
+        // A frog waiting for the walk light at a signal is not in this car's way, and a car already over the
+        // frog's line clears the crosswalk rather than stopping in it (the frog waits for it to pass).
         kind = 'inlane';
         tExit = 1e9;
       } else if (f.state === 'wait' && !f.crossing!.signal && f.y !== Y.center) {
@@ -1043,13 +1130,13 @@ export class World {
         }
         c.seenAt.set(f.id, this.t);
       }
-      const crawling = c.speed < 8 && along < 26;
+      const crawling = c.speed < 18 && along < 30; // creeping up in traffic: a frog right in front gets an instant reaction
       if (!crawling && this.t - (c.seenAt.get(f.id) ?? 0) < c.type.reaction) continue;
 
       if (kind === 'curb') {
         if (!c.yieldDecided.has(f.id) && along > 12) {
           const comfortable = (c.speed * c.speed) / (2 * COMFORT_BRAKE) + c.speed * 0.3;
-          const yes = along > comfortable && this.rng.chance(Math.min(0.97, this.yieldChance(f.crossing!) * c.type.yield));
+          const yes = along > comfortable && !this.takingTurn(c, f) && this.rng.chance(Math.min(0.97, this.yieldChance(f.crossing!) * c.type.yield));
           c.yieldDecided.set(f.id, yes);
           if (yes) c.yieldTo = f.id;
         }
@@ -1061,7 +1148,7 @@ export class World {
             c.yieldWait = 0;
             continue;
           }
-          target = Math.min(target, Math.sqrt(2 * COMFORT_BRAKE * Math.max(0, along - 10)));
+          cap(Math.sqrt(2 * COMFORT_BRAKE * Math.max(0, along - 10)), 'yielding to a waiting frog');
           yieldHold = true;
         }
         continue;
@@ -1071,7 +1158,7 @@ export class World {
       const tClearX = (along + c.len + 4) / v;
       const conflict = c.yieldTo === f.id || kind === 'inlane' || (tArrive < tExit + 0.4 && tClearX > tEnter - 0.4);
       if (!conflict) continue;
-      target = Math.min(target, Math.sqrt(2 * BRAKE * Math.max(0, along - 8)));
+      cap(Math.sqrt(2 * BRAKE * Math.max(0, along - 8)), 'frog in the road ahead');
       if (c.yieldTo === f.id) yieldHold = true;
       if (kind === 'inlane' && c.speed < 2 && along < 24) blockedNow = true;
       if (c.speed < 1 && along < 16 && tEnter < 0.5 && !c.closeCalls.has(f.id)) {
@@ -1092,6 +1179,10 @@ export class World {
       }
     }
 
+    c.holdReason = why;
+    const forFrogs = why === 'frog in the road ahead' || why === 'yielding to a waiting frog';
+    if (forFrogs && c.speed < 1) c.frogWait += dt;
+    else if (c.speed > 12) c.frogWait = 0; // clearly underway: the turn has been taken
     if (target < c.speed) c.speed = Math.max(target, c.speed - BRAKE * dt);
     else c.speed = Math.min(target, c.speed + ACCEL * dt);
     if (c.speed < 0.05) c.speed = 0;
@@ -1167,6 +1258,7 @@ export class World {
       notice: type.id === 'frogmo' ? 1 : turn === 'L' ? 0.5 : from === 'main' ? 0.65 : 0.6,
       closeCalls: new Set(),
       crashUntil: 0,
+      frogWait: 0,
       gone: false
     };
     for (let s = 0; s <= t.len + 2; s += 2) samples.push(this.pointAt(t, s));
@@ -1283,6 +1375,11 @@ export class World {
         if (front > -10 && rear < 70 && c.speed < 10) return false;
       }
     }
+    // Room on the block it is turning onto
+    if (t.targetLane) {
+      const exitX = streetCenter(t.street) + t.targetLane.dir * 20;
+      if (!this.blockHasRoom(t.targetLane, exitX)) return false;
+    }
     // Don't pull out on top of another turner
     for (const o of this.turners) {
       if (o === t || o.gone || !o.go || o.exit) continue;
@@ -1308,7 +1405,7 @@ export class World {
     if (f.state === 'cross') {
       return { vx: 0, vy: Math.sign(f.crossEndY - f.y) * f.crossSpeed, tMax: Math.abs(f.crossEndY - f.y) / f.crossSpeed };
     }
-    if (f.state === 'walk' && f.path.length) {
+    if (f.state === 'walk' && f.path.length && !f.held) {
       const p = f.path[0];
       const d = Math.hypot(p.x - f.x, p.y - f.y);
       if (d > 0.01) return { vx: ((p.x - f.x) / d) * f.type.speed, vy: ((p.y - f.y) / d) * f.type.speed, tMax: d / f.type.speed };
@@ -1320,7 +1417,17 @@ export class World {
    * Distance along a turning car's path to the first point the frog is on now, or will be on by the
    * time the car gets there. -1 if there is none within `look`.
    */
+  /**
+   * Taking turns: once a car has waited COURTESY_WAIT for frogs, a frog that is still waiting (and hasn't itself
+   * waited FROG_PRIORITY_WAIT) holds back and lets it go. Both sides use this one rule so they always agree.
+   */
+  private takingTurn(v: { frogWait: number }, f: Frog): boolean {
+    // Only at unsignaled crossings: at a signal the walk light decides who goes.
+    return f.state === 'wait' && !f.crossing?.signal && (v.frogWait >= LONG_CAR_WAIT || (v.frogWait >= COURTESY_WAIT && f.waitTime < FROG_PRIORITY_WAIT));
+  }
+
   private pathConflict(t: Turner, f: Frog, look: number, minSpeed: number): number {
+    if (this.takingTurn(t, f)) return -1; // the frog is letting this car go first
     const m = this.frogMotion(f);
     const v = Math.max(t.speed, minSpeed);
     const i0 = Math.ceil(t.s / 2);
@@ -1338,6 +1445,7 @@ export class World {
   }
 
   private updateTurner(t: Turner, dt: number) {
+    let frogBlocked = false;
     t.eyesTimer -= dt;
     if (t.eyesTimer <= 0) {
       t.eyesDown = this.rng.chance(t.type.eyesDown);
@@ -1371,9 +1479,11 @@ export class World {
           else if (light === 'R' && t.turn === 'R' && !this.street.ntor.includes(t.street) && t.stopped > 1 && sig.phase === 'MG') may = true;
         } else if (control === 'stop') may = t.stopped > 1;
         else may = t.stopped > 0.3;
-        if (may && this.turnGap(t) && !this.frogAhead(t)) {
-          t.go = true;
-          this.stats.turns++;
+        if (may && this.turnGap(t)) {
+          if (!this.frogAhead(t)) {
+            t.go = true;
+            this.stats.turns++;
+          } else frogBlocked = true;
         }
       }
     }
@@ -1405,7 +1515,11 @@ export class World {
         t.seenAt.set(f.id, this.t);
       }
       if (t.speed > 12 && this.t - (t.seenAt.get(f.id) ?? 0) < t.type.reaction * 0.5) continue;
-      target = Math.min(target, Math.sqrt(2 * BRAKE * Math.max(0, hit - 7)));
+      const cap = Math.sqrt(2 * BRAKE * Math.max(0, hit - 7));
+      if (cap < target) {
+        target = cap;
+        frogBlocked = true;
+      }
       if (t.speed < 1 && hit < 12 && !t.closeCalls.has(f.id)) {
         t.closeCalls.add(f.id);
         this.stats.closeCalls++;
@@ -1416,6 +1530,8 @@ export class World {
     if (target < t.speed) t.speed = Math.max(target, t.speed - BRAKE * dt);
     else t.speed = Math.min(target, t.speed + ACCEL * dt);
     if (t.speed < 0.05) t.speed = 0;
+    if (frogBlocked && t.speed < 1) t.frogWait += dt;
+    else if (t.speed > 4) t.frogWait = 0;
     t.s += t.speed * dt;
     const p = this.pointAt(t, t.s);
     t.x = p.x;
